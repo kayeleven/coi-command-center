@@ -1,6 +1,13 @@
 # COI Command Center
 
-A native Windows companion for Captain of Industry. Development starts with the working Island Reports 2.2 collector in [reporter](reporter/README.txt). Double-click `reporter/Start.cmd` to use the existing reporter. Live reports share the existing local history database.
+COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data and what the planned dashboard and local assistant should do.
+
+## What runs today
+
+- **Desktop:** Double-click `reporter/Start.cmd` to open [Island Reports 2.2](reporter/README.txt). Its interface is unchanged. Opening a ZIP here shows the existing reports. Live reports share the existing local history database.
+- **Command line:** The new [offline maintenance check](#offline-maintenance-check) reads a saved ZIP directly. It has no desktop button yet.
+
+The native Command Center dashboard and local chat are planned. The optional `archive/` folder holds local legacy files and is excluded from Git.
 
 ## First milestone
 
@@ -22,7 +29,13 @@ See [Contributing](CONTRIBUTING.md) for the issue and PR workflow.
 
 ## Offline maintenance check
 
-From the project root, substitute your snapshot path and the reserve you observed in game at that capture.
+Open PowerShell in the project root. Replace the example path with your saved ZIP. The ZIP can stay anywhere on disk.
+
+```powershell
+py -3 reporter/maintenance.py "C:\path\to\snapshot.zip"
+```
+
+If you observed an empty reserve at the time of capture, append `--reserve 0`. For example, with a local test capture and Python on your PATH:
 
 ```sh
 python reporter/maintenance.py "reporter/fixtures/paused-26-7-10.zip" --reserve 0
