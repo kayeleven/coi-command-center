@@ -18,4 +18,5 @@ build/
 /.aws/
 /.codex/
 /.agents/
+/Agents/
 /reporter/fixtures/

@@ -4,6 +4,7 @@
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for the Git workflow and [docs/design.md](docs/design.md) for diagnostic principles. Describe what the current build actually does, including which interface exposes a feature.
 - Keep the game API read-only. Keep private snapshots, archived sources, local history, credentials and model weights out of commits, issues and PRs.
+- Use the local `Agents/` directory for shared working documents between Codex and Claude. Create it as needed on a fresh checkout. Keep durable project guidance in the tracked `AGENTS.md` or `docs/`.
 - Distinguish measured values, calculations, player observations and hypotheses. Preserve unknowns, separate partial periods from completed ones and avoid inferring delivery from island totals.
 
 ## Branches and verification
