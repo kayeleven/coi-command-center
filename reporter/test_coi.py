@@ -1,0 +1,65 @@
+import copy, json, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+import coi
+
+def data():
+    g=dict(gameId="1",sessionId="A",date="3-4-1",tick=10)
+    s=dict(quantity=12,stored=9,storageCapacity=10,produced=[999,0,0,120,0],consumed=[0,6,0,60,0])
+    d=dict(game=g,products=dict(products=[dict(name="Iron",id="i")]),stats=dict(products={"i":s}),
+           history_daily=dict(products={"i":dict(quantity=[10,0,9,12])}),
+           history_monthly=dict(products={"i":dict(produced=[16,0,0,0,999],consumed=[0,6,6,6,0])}))
+    for k in ("sources","sources_current"):
+        d[k]=dict(period=k,names={"r":"Assembly"},products={"i":dict(consumed=dict(total=6,rows=[dict(recipe="r",quantity=3)]))})
+    for v in d.values():
+        v.update(date=g["date"],tick=g["tick"])
+    return d
+
+class Tests(unittest.TestCase):
+    def test_metrics(self):
+        r=next(coi.metrics(data()))
+        self.assertEqual(r["values"],(0,6,-6,-0.5,16))
+        self.assertEqual(r["cover"],2)
+        self.assertIn("hit zero, recovered",r["flags"])
+        self.assertEqual(max(r["days"]),10)
+    def test_first_month(self):
+        d=data()
+        d["history_monthly"]["products"]["i"]=dict(produced=[55],consumed=[10])
+        self.assertIsNone(next(coi.metrics(d))["cover"])
+    def test_details(self):
+        s=coi.render(data(),"product",["iron","i"])
+        self.assertEqual(s.count("Shares omitted"),2)
+        self.assertNotIn("50.0%",s)
+        d=data()
+        d["sources"]["products"]["i"]["consumed"]["rows"].append(dict(type="fuel",quantity=3))
+        self.assertEqual(coi.render(d,"product",["iron"]).count("50.0%"),2)
+        self.assertIn("made 10.0",s)
+    def test_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=Path(tmp)/"test.db"
+            d=data()
+            self.assertIsNone(coi.record(d,db))
+            d["game"]["tick"]=11
+            d["stats"]["products"]["i"]["quantity"]=15
+            for _ in range(2):
+                old=coi.record(d,db)
+                self.assertIn("12 > 15 (+3)",coi.render(d,"diff",prev=old))
+            d["game"]["sessionId"]="B"
+            self.assertIsNone(coi.record(d,db))
+    def test_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"test.zip"
+            coi.archive(data(),p)
+            self.assertEqual(coi.capture(p),data())
+    def test_capture(self):
+        d=data()
+        for k in coi.OPTIONAL:
+            d[k]=copy.deepcopy(d["sources"])
+        with patch.object(coi,"fetch",side_effect=lambda route:json.dumps(d[next(k for k,v in (coi.ROUTES | coi.OPTIONAL).items() if "api/v1/"+v==route)])):
+            self.assertEqual(coi.capture(),d)
+            d["stats"]["date"]="3-4-2"
+            with self.assertRaises(ValueError):
+                coi.capture()
+
+if __name__=="__main__":
+    unittest.main()
