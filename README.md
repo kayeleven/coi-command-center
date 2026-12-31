@@ -42,3 +42,7 @@ python reporter/maintenance.py "reporter/fixtures/paused-26-7-10.zip" --reserve 
 ```
 
 Omit `--reserve` if you have no reading. The observation applies only to this run. Legacy captures may lack maintenance usage, which appears as unknown.
+
+## License
+
+COI Command Center is an unofficial companion for Captain of Industry. The project's source code is available under the [MIT License](LICENSE).
