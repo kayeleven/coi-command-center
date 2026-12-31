@@ -19,3 +19,13 @@ Investigate a maintenance outage from a saved capture, even with the game and mo
 From this directory run `python -m unittest discover -s reporter`. Private snapshot tests skip unless both paused-26-7-10.zip and legacy-26-7-10.zip are available in reporter/fixtures. Keep captures, personal history and model weights local.
 
 See [Contributing](CONTRIBUTING.md) for the issue and PR workflow.
+
+## Offline maintenance check
+
+From the project root, substitute your snapshot path and the reserve you observed in game at that capture.
+
+```sh
+python reporter/maintenance.py "reporter/fixtures/paused-26-7-10.zip" --reserve 0
+```
+
+Omit `--reserve` if you have no reading. The observation applies only to this run. Legacy captures may lack maintenance usage, which appears as unknown.
