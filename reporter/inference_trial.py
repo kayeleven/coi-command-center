@@ -64,7 +64,8 @@ def server(exe, model, projector, context, device=None):
         # The unified CLI's "serve" starts a shared router outside our lifetime.
         command.append("serve-child")
     args = command + ["--host", HOST, "--port", str(port), "-m", str(model),
-                      "-c", str(context), "-np", "1", "--slots", "--jinja", "--no-webui"]
+                      "-c", str(context), "-np", "1", "--slots", "--jinja", "--no-webui",
+                      "--reasoning-budget", "512"]
     if device:
         args.extend(["--device", device])
     if projector:

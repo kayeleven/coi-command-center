@@ -81,6 +81,7 @@ class TrialTests(unittest.TestCase):
                 self.fail()
         command = popen.call_args.args[0]
         self.assertEqual(command[:2], ["llama.EXE", "serve-child"])
+        self.assertEqual(command[command.index("--reasoning-budget") + 1], "512")
         self.assertEqual(command[-2:], ["--device", "Vulkan0"])
 
     @patch("inference_trial.subprocess.Popen")
