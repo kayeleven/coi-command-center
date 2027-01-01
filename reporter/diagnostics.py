@@ -166,6 +166,9 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
     systems = defaultdict(list)
     seen = set()
 
+    quantity, duration, flows = (("total", "months", "Made/Used") if findings_only
+                                 else ("qty", "mo", "made/use"))
+
     def add(priority, message):
         issues.append((priority, message))
 
@@ -177,9 +180,9 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
         use = c[-1] if c else 0
         falling = r["change"] is not None and r["change"] < 0
         if s["stored"] > q:
-            add(2, f"Observed | {name} stored {s['stored']} exceeds qty {q}. Check storage accounting.")
+            add(2, f"Observed | {name} stored {s['stored']} exceeds {quantity} {q}. Check storage accounting.")
         elif at_capacity(r) and falling:
-            add(4, f"Observed | {name} at reported capacity while qty fell {abs(r['change'])}.")
+            add(4, f"Observed | {name} at reported capacity while {quantity} fell {abs(r['change'])}.")
         if r["dump"] and (r["dump"][-1] or (r["residue"] and last and not i.startswith("Product_Virtual_"))):
             systems["Disposal made/dumped"].append(f"{name} {last}/{r['dump'][-1]}")
             if last > use + r["dump"][-1] and r["change"] and r["change"] > 0:
@@ -206,20 +209,20 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
             critical = True
         farm_crop = any((key[2] or "").startswith("Farm") for key in graph.producing(i))
         if farm_crop and i != "Product_Water" and q and any(p[-12:]) and not any(c[-12:]):
-            add(3, f"Observed | {name} qty {q}, no use in {min(12,len(c))} months. Check crop destination.")
+            add(3, f"Observed | {name} {quantity} {q}, no use in {min(12,len(c))} months. Check crop destination.")
         demand = any(c[-3:]) or s["consumed"][0] or (critical and any(c[-12:]))
         low_reserve = r["gross"] is not None and r["gross"] <= 3 and (falling or use > last)
         if not q and demand:
             add(0, f"Observed | {name} at zero with recent use. Check supply.")
         elif low_reserve:
-            add(1 if critical else 2, f"Calculated | {name} qty {q}, {r['gross']:.1f} mo without supply.")
+            add(1 if critical else 2, f"Calculated | {name} {quantity} {q}, {r['gross']:.1f} {duration} without supply.")
         if "hit zero, recovered" in r["flags"]:
             add(2, f"Observed | {name} recovered after reaching zero.")
         elif (q and r["cover"] is not None and r["cover"] < 12 and not r["intermittent"]
               and not low_reserve):
-            add(3, f"Calculated | {name} {r['cover']:.1f} mo at recent net draw.")
+            add(3, f"Calculated | {name} {r['cover']:.1f} {duration} at recent net draw.")
         if r["intermittent"] and demand and sum(p[-12:]) < sum(c[-12:]):
-            add(1 if critical else 3, f"Calculated | {name} intermittent, {min(12,len(p))} mo made/use "
+            add(1 if critical else 3, f"Calculated | {name} intermittent, {min(12,len(p))} {duration} {flows} "
                 f"{sum(p[-12:])}/{sum(c[-12:])}. Check next replenishment.")
         if (len(p) >= 3 and not r["intermittent"] and use > last and falling
                 and use > max(p) and any(p)):

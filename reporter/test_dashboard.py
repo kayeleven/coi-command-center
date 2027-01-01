@@ -92,7 +92,7 @@ class DashboardTests(unittest.TestCase):
         self.capture_live(d)
         w.tabs.setCurrentIndex(1)
         island = w.island
-        first = island.alerts.toPlainText().splitlines()[0]
+        first = island.alerts.messages[0]
         self.assertIn("Coal at zero", first)
         self.assertIn(first, coi.render(d, "alerts"))
         self.assertEqual(island.products.rowCount(), 10)
@@ -106,6 +106,25 @@ class DashboardTests(unittest.TestCase):
         island.search.setText("nothing")
         self.assertIsNone(island.selected_id())
         self.assertEqual(island.history.rowCount(), 0)
+
+    def test_island_layout_and_readable_findings(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        island = w.island
+        for width in (w.width(), w.minimumWidth()):
+            w.resize(width, w.height())
+            self.app.processEvents()
+            self.assertEqual(island.search.x(), island.products.x())
+            self.assertLess(island.search.geometry().right(), island.history.x())
+            self.assertEqual(island.title.x(), island.history.x())
+            self.assertLess(w.live.x(), w.open_button.x())
+        text = island.alerts.toPlainText()
+        self.assertNotIn(" | ", text)
+        self.assertIn("months without supply", text)
+        self.assertIn("Copper total 82", text)
+        island.alerts.set_findings(["Observed | <b>Ore</b> & coal"])
+        self.assertIn("<b>Ore</b> & coal", island.alerts.toPlainText())
 
     def test_island_sort_and_refresh(self):
         w = self.window

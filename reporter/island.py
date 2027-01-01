@@ -1,8 +1,11 @@
 """Island overview and product history for the dashboard's current capture."""
+from html import escape
+
 from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
+    QGridLayout, QStyledItemDelegate, QStyle, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from coi import metrics
@@ -42,9 +45,60 @@ def heading(text, role="amber"):
     return widget
 
 
+class Priorities(QTextEdit):
+    """Keep the clipboard version plain and escape any names from the game."""
+    def set_findings(self, messages):
+        self.messages = messages
+        rows = []
+        for message in messages:
+            kind, sep, text = message.partition(" | ")
+            if not sep:
+                kind, text = "Info", message
+            color = {"Observed": "#79d7c6", "Calculated": "#a6ccff"}.get(kind, "#ffc771")
+            rows.append(f'<tr><td style="color:{color}; padding-right:16px"><b>{escape(kind)}</b></td>'
+                        f'<td>{escape(text)}</td></tr>')
+        self.setHtml('<table cellspacing="0" cellpadding="3">' + "".join(rows) + "</table>")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        bar = self.verticalScrollBar()
+        if bar.value() < bar.maximum():
+            viewport = self.viewport()
+            bottom = viewport.height()
+            fade = QLinearGradient(0, bottom - 24, 0, bottom)
+            fade.setColorAt(0, QColor(25, 33, 39, 0))
+            fade.setColorAt(1, QColor("#192127"))
+            painter = QPainter(viewport)
+            painter.fillRect(0, bottom - 24, viewport.width(), 24, fade)
+            painter.end()
+
+
+class TableHeader(QHeaderView):
+    def paintSection(self, painter, rect, column):
+        painter.save()
+        painter.fillRect(rect, QColor("#253039"))
+        painter.setPen(QColor("#c5d4dc"))
+        title = self.model().headerData(column, Qt.Horizontal)
+        if self.isSortIndicatorShown() and self.sortIndicatorSection() == column:
+            arrow = "▴" if self.sortIndicatorOrder() == Qt.AscendingOrder else "▾"
+            title = f"{arrow}  {title}" if column else f"{title}  {arrow}"
+        alignment = Qt.AlignVCenter | (Qt.AlignRight if column else Qt.AlignLeft)
+        painter.drawText(rect.adjusted(7, 0, -7, 0), alignment, title)
+        painter.restore()
+
+
+class RowFocus(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        # Keyboard focus is marked by the table border and the selected row.
+        option.state &= ~QStyle.State_HasFocus
+        super().paint(painter, option, index)
+
+
 def table(columns):
     widget = QTableWidget(0, len(columns))
+    widget.setHorizontalHeader(TableHeader(Qt.Horizontal, widget))
     widget.setHorizontalHeaderLabels(columns)
+    widget.setItemDelegate(RowFocus(widget))
     widget.setEditTriggers(QAbstractItemView.NoEditTriggers)
     widget.setSelectionBehavior(QAbstractItemView.SelectRows)
     widget.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -60,6 +114,8 @@ class Quantity(QTableWidgetItem):
     def __init__(self, value):
         super().__init__(show(value))
         self.quantity = value
+        if value == 0:
+            self.setForeground(QColor("#98acb8"))
         self.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.setToolTip(self.text())
 
@@ -79,6 +135,12 @@ class Island(QWidget):
                 border:1px solid #344049; border-radius:6px; selection-background-color:#28534f;
                 selection-color:white; padding:5px;}
             QHeaderView::section {background:#253039; color:#c5d4dc; padding:7px; border:none;}
+            QTableWidget:focus {border-color:#62cbbb;}
+            QScrollBar:vertical { background:#11191e; width:10px; border-radius:5px; }
+            QScrollBar::handle:vertical { background:#566874; min-height:26px; border-radius:5px; }
+            QScrollBar::handle:vertical:hover { background:#8096a3; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }
             QTableWidget::item {padding:4px;}
             QTableWidget::item:selected {background:#22584f; color:#ffffff;}
         """)
@@ -87,49 +149,52 @@ class Island(QWidget):
         layout.setContentsMargins(0, 12, 0, 0)
         layout.setSpacing(10)
         meta = QHBoxLayout()
-        self.source = heading("", "live")
+        self.mode = heading("", "live")
+        meta.addWidget(self.mode)
+        self.source = heading("", "muted")
         self.source.setWordWrap(True)
         self.age = heading("", "muted")
         meta.addWidget(self.source, 1)
         meta.addWidget(self.age)
         layout.addLayout(meta)
         layout.addWidget(heading("INSPECTION PRIORITIES"))
-        self.alerts = QTextEdit()
+        self.alerts = Priorities()
         self.alerts.setReadOnly(True)
         self.alerts.setAcceptDrops(False)
         self.alerts.setAccessibleName("Inspection priorities")
-        self.alerts.setMinimumHeight(88)
-        layout.addWidget(self.alerts, 1)
+        self.alerts.setMinimumHeight(116)
+        layout.addWidget(self.alerts, 2)
         toolbar = QHBoxLayout()
         self.count = heading("")
-        toolbar.addWidget(self.count)
-        toolbar.addStretch()
+        toolbar.setSpacing(14)
         self.search = QLineEdit()
         self.search.setAcceptDrops(False)
         self.search.setPlaceholderText("Find by name or ID")
         self.search.setAccessibleName("Find a resource")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(240)
-        toolbar.addWidget(self.search)
-        layout.addLayout(toolbar)
-        body = QHBoxLayout()
-        layout.addLayout(body, 3)
+        toolbar.addWidget(self.search, 1)
+        toolbar.addWidget(self.count)
+        body = QGridLayout()
+        body.setColumnStretch(0, 3)
+        body.setColumnStretch(1, 2)
+        body.setHorizontalSpacing(16)
+        body.addLayout(toolbar, 0, 0)
+        layout.addLayout(body, 5)
         self.products = table(["Resource", "Stored", "Total", "Made", "Used"])
         self.products.setAccessibleName("Resources")
         self.products.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
         self.products.setColumnWidth(0, 185)
         self.products.setSortingEnabled(True)
         self.products.sortItems(0)
-        body.addWidget(self.products, 3)
-        detail = QVBoxLayout()
-        body.addLayout(detail, 2)
+        body.addWidget(self.products, 1, 0)
         self.title = heading("", "brand")
         self.title.setWordWrap(True)
-        detail.addWidget(self.title)
+        body.addWidget(self.title, 0, 1)
         self.history = table(["Month", "Made", "Used", "Dumped"])
         self.history.setAccessibleName("Completed month history")
         self.history.setSelectionMode(QAbstractItemView.NoSelection)
-        detail.addWidget(self.history)
+        body.addWidget(self.history, 1, 1)
         self.period = heading("", "muted")
         self.period.setWordWrap(True)
         layout.addWidget(self.period)
@@ -174,9 +239,12 @@ class Island(QWidget):
                                      closed(history.get("produced"), 1), closed(history.get("consumed"), 1)]))
 
         self.months, self.monthly = months, monthly
-        self.source.setText(source)
-        self.source.setStyleSheet("color:#62cbbb" if source.startswith("LIVE") else "color:#ffbb54")
-        self.alerts.setPlainText("\n".join(messages))
+        self.capture_label = source
+        mode, _, details = source.partition("    •    ")
+        self.mode.setText(mode)
+        self.mode.setStyleSheet("color:#62cbbb" if mode == "LIVE" else "color:#ffbb54")
+        self.source.setText("•    " + details)
+        self.alerts.set_findings(messages)
         period = self.months[-1] if self.months else "no completed month"
         self.period.setText(f"Stored and total at capture   •   Made and used: {period}   •   "
                             "Island inventory cannot confirm local delivery.")

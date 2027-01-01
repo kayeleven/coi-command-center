@@ -162,13 +162,13 @@ class Dashboard(QWidget):
         self.open_button.setObjectName("open")
         self.open_button.setShortcut("Ctrl+O")
         self.open_button.clicked.connect(self.choose)
-        header.addWidget(self.open_button)
         self.live = QPushButton("Capture live")
         self.refresh_key = QShortcut("F5", self)
         self.refresh_key.activated.connect(self.request_live)
         self.live.setToolTip("Read the running game once (F5)")
         self.live.clicked.connect(self.request_live)
         header.addWidget(self.live)
+        header.addWidget(self.open_button)
         root.addLayout(header)
         self.error = label("", "error", True)
         self.error.hide()
@@ -487,7 +487,7 @@ class Dashboard(QWidget):
 
     def copy_report(self):
         if self.tabs.currentIndex() == 1:
-            text = self.island.source.text() + "\n" + self.island.alerts.toPlainText()
+            text = self.island.capture_label + "\n" + "\n".join(self.island.alerts.messages)
         else:
             text = render(self.report, live=self.captured_at is not None)
         QApplication.clipboard().setText(text)

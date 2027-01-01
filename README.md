@@ -1,6 +1,6 @@
 # COI Command Center
 
-COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data and how the dashboard works and what the planned local assistant should do.
+COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data, how the dashboard works and what the planned local assistant should do.
 
 ## Start Command Center on Windows
 
