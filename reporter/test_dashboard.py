@@ -86,6 +86,14 @@ class DashboardTests(unittest.TestCase):
             self.wait_for_live()
             collect.assert_called_once_with()
 
+    def test_copy_label_stays_consistent_across_tabs(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        for index, name in [(0, "Maintenance"), (1, "Island"), (0, "Maintenance")]:
+            w.tabs.setCurrentIndex(index)
+            self.assertEqual(w.copy.text(), "Copy report")
+            self.assertIn(name, w.copy.toolTip())
+
     def test_island_findings_and_history(self):
         w = self.window
         d = island_snapshot()

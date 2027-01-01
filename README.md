@@ -15,7 +15,7 @@ Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-clic
 
 ### Explore the island
 
-Select **Island** after loading an archive or a live capture. Inspect the reporter's ranked findings, search for a product by name or ID, and click column headers to sort. **Copy findings** copies the capture label and inspection list.
+Select **Island** after loading an archive or a live capture. Inspect the reporter's ranked findings, search for a product by name or ID, and click column headers to sort. **Copy report** copies the capture label and inspection list.
 
 The resource list includes inactive products with statistics. Catalog entries without statistics are excluded. Select a row to compare production, consumption and dumping across up to six completed game months. Missing readings appear as unknown. Some older archives lack disposal history. Live refresh retains your tab, search and selected product when available.
 

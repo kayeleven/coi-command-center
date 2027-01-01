@@ -192,7 +192,8 @@ class Dashboard(QWidget):
     def switch_view(self, index):
         self.scroll.setVisible(index == 0)
         self.island.setVisible(index == 1)
-        self.copy.setText("Copy findings" if index else "Copy report")
+        self.copy.setToolTip("Copy the capture label and Island inspection priorities" if index
+                             else "Copy the Maintenance investigation")
 
     def welcome(self):
         page = QWidget()
@@ -328,6 +329,7 @@ class Dashboard(QWidget):
         # Populate the notes before Qt measures the replacement page and its scroll range.
         self.set_page(page)
         self.tabs.show()
+        self.switch_view(self.tabs.currentIndex())
         self.copy.show()
         self.scroll.verticalScrollBar().setValue(position)
 
