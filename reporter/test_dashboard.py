@@ -36,6 +36,29 @@ def snapshot(legacy=False):
     return d
 
 
+def island_snapshot():
+    d = data()
+    for series in d.values():
+        series["date"] = "8-2-10"
+        series["products"] = [] if series is d["products"] else {}
+    for name, total, made, used in [
+        ("Coal", 0, 30, 45), ("Copper", 82, 40, 56), ("Copper ore", 430, 120, 110),
+        ("Diesel", 205, 70, 62), ("Electronics", 9, 8, 10), ("Glass", 0, 0, 0),
+        ("Iron", 384, 130, 125), ("Mechanical parts", 129, 48, 42),
+        ("Sand", 291, 95, 80), ("Water", 1220, 500, 420),
+    ]:
+        key = "Product_" + name.title().replace(" ", "")
+        d["products"]["products"].append(dict(id=key, name=name))
+        d["stats"]["products"][key] = dict(quantity=total, stored=total * 3 // 4,
+                                            storageCapacity=1500, produced=[0, made, 0, 0, made],
+                                            consumed=[0, used, 0, 0, used])
+        d["history_daily"]["products"][key] = dict(quantity=[total, total, total])
+        d["history_monthly"]["products"][key] = dict(
+            produced=[made, made * 2, made, made // 2, made, made, 999],
+            consumed=[used, used, used, used, used * 2, used, 999], dumped=[0]*7)
+    return d
+
+
 class DashboardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -62,6 +85,180 @@ class DashboardTests(unittest.TestCase):
             self.window.live.click()
             self.wait_for_live()
             collect.assert_called_once_with()
+
+    def test_copy_label_stays_consistent_across_tabs(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        for index, name in [(0, "Maintenance"), (1, "Island"), (0, "Maintenance")]:
+            w.tabs.setCurrentIndex(index)
+            self.assertEqual(w.copy.text(), "Copy report")
+            self.assertIn(name, w.copy.toolTip())
+
+    def test_island_findings_and_history(self):
+        w = self.window
+        d = island_snapshot()
+        self.capture_live(d)
+        w.tabs.setCurrentIndex(1)
+        island = w.island
+        first = island.alerts.messages[0]
+        self.assertIn("Coal at zero", first)
+        self.assertIn(first, coi.render(d, "alerts"))
+        self.assertEqual(island.products.rowCount(), 10)
+        island.search.setText("Product_CopperOre")
+        self.assertEqual(island.title.text(), "Copper ore")
+        self.assertEqual(island.history.item(0, 0).text(), "Aug Y7")
+        self.assertEqual(island.history.item(5, 0).text(), "Jan Y8")
+        self.assertEqual(island.history.item(5, 1).text(), "120")
+        w.copy.click()
+        self.assertIn(first, self.app.clipboard().text())
+        island.search.setText("nothing")
+        self.assertIsNone(island.selected_id())
+        self.assertEqual(island.history.rowCount(), 0)
+
+    def test_island_layout_and_readable_findings(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        island = w.island
+        for width in (w.width(), w.minimumWidth()):
+            w.resize(width, w.height())
+            self.app.processEvents()
+            self.assertEqual(island.count.x(), island.products.x())
+            self.assertLess(island.count.geometry().right(), island.search.x())
+            self.assertEqual(island.search.geometry().right(), island.products.geometry().right())
+            self.assertLess(island.search.geometry().right(), island.history.x())
+            self.assertEqual(island.title.x(), island.history.x())
+            self.assertLess(w.live.x(), w.open_button.x())
+        text = island.alerts.toPlainText()
+        self.assertNotIn(" | ", text)
+        self.assertIn("months without supply", text)
+        self.assertIn("Copper total 82", text)
+        island.alerts.set_findings(["Observed | <b>Ore</b> & coal"])
+        self.assertIn("<b>Ore</b> & coal", island.alerts.toPlainText())
+
+    def test_island_table_focus_contrast(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+
+        def border_luminance(table):
+            image = table.grab().toImage()
+            color = image.pixelColor(image.width() // 2, 0)
+            channels = (color.redF(), color.greenF(), color.blueF())
+            return sum(weight * (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+                       for weight, c in zip((0.2126, 0.7152, 0.0722), channels))
+
+        for table in (w.island.products, w.island.history):
+            w.island.search.setFocus()
+            self.app.processEvents()
+            normal = border_luminance(table)
+            table.setFocus(Qt.TabFocusReason)
+            self.app.processEvents()
+            focused = border_luminance(table)
+            self.assertGreaterEqual((focused + 0.05) / (normal + 0.05), 3)
+
+    def test_island_sort_and_refresh(self):
+        w = self.window
+        d = island_snapshot()
+        self.capture_live(d)
+        w.tabs.setCurrentIndex(1)
+        island = w.island
+        island.products.sortItems(2, Qt.DescendingOrder)
+        self.assertEqual(island.products.item(0, 0).text(), "Water")
+        island.search.setText("copper")
+        island.products.selectRow(next(i for i in range(10) if island.products.item(i, 0).text() == "Copper"))
+        updated = island_snapshot()
+        updated["stats"]["products"]["Product_Copper"]["quantity"] = 501
+        self.capture_live(updated)
+        self.assertEqual(w.tabs.currentIndex(), 1)
+        self.assertEqual(island.search.text(), "copper")
+        self.assertEqual(island.selected_id(), "Product_Copper")
+        self.assertEqual(island.products.item(island.products.currentRow(), 2).text(), "501")
+        self.assertEqual(island.title.text(), "Copper")
+        island.products.sortItems(0, Qt.DescendingOrder)
+        visible = [island.products.item(i, 0).text() for i in range(10)
+                   if not island.products.isRowHidden(i)]
+        self.assertEqual(visible, ["Copper ore", "Copper"])
+        self.assertEqual(island.selected_id(), "Product_Copper")
+
+    def test_failed_catalog_keeps_both_views_and_clipboard(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        w.copy.click()
+        copied = self.app.clipboard().text()
+        original = w.report
+        bad = snapshot()
+        bad["products"]["products"] = 42
+        path = self.path.with_name("bad-catalog.zip")
+        coi.archive(bad, path)
+        w.load(path)
+        self.assertIn("Previous snapshot", w.error.text())
+        self.assertIs(w.report, original)
+        w.copy.click()
+        self.assertEqual(self.app.clipboard().text(), copied)
+        self.assertEqual(w.island.products.rowCount(), 10)
+
+    def test_island_refresh_retains_scroll(self):
+        w = self.window
+        w.resize(940, 510)
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        bars = [x.verticalScrollBar() for x in (w.island.alerts, w.island.products)]
+        for bar in bars:
+            self.assertGreater(bar.maximum(), 0)
+            bar.setValue(bar.maximum())
+        positions = [bar.value() for bar in bars]
+        self.capture_live(island_snapshot())
+        self.assertEqual([bar.value() for bar in bars], positions)
+
+        w.tabs.setCurrentIndex(0)
+        self.capture_live(island_snapshot())
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        self.assertEqual([bar.value() for bar in bars], positions)
+
+    def test_island_search_ignores_id_prefix(self):
+        self.capture_live(island_snapshot())
+        island = self.window.island
+        island.search.setText("pro")
+        self.assertIsNone(island.selected_id())
+        for query in ("copperore", "Product_CopperOre"):
+            island.search.setText(query)
+            self.assertEqual(island.selected_id(), "Product_CopperOre")
+
+    def test_unknown_sorts_after_zero_and_positive_values(self):
+        d = island_snapshot()
+        del d["stats"]["products"]["Product_Glass"]["stored"]
+        self.capture_live(d)
+        self.window.tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        table = self.window.island.products
+        header = table.horizontalHeader()
+        point = QPoint(header.sectionViewportPosition(1) + 10, header.height() // 2)
+        orders = set()
+        for _ in range(2):
+            QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=point)
+            self.assertEqual(header.sortIndicatorSection(), 1)
+            order = header.sortIndicatorOrder()
+            orders.add(order)
+            self.assertEqual(table.item(9, 1).text(), "unknown")
+            self.assertEqual(table.item(8 if order == Qt.DescendingOrder else 0, 1).text(), "0")
+        self.assertEqual(orders, {Qt.AscendingOrder, Qt.DescendingOrder})
+
+    def test_partial_archive_explorer(self):
+        w = self.window
+        w.load(self.path)
+        w.reading.setText("50")
+        w.tabs.setCurrentIndex(1)
+        w.island.search.setText("copper")
+        self.assertIn("unavailable", w.island.alerts.toPlainText())
+        self.assertEqual(w.island.history.item(5, 1).text(), "0")
+        self.assertEqual(w.island.history.item(5, 3).text(), "unknown")
+        w.tabs.setCurrentIndex(0)
+        self.assertEqual(w.report.reserve, 50)
 
     def test_live_refresh_identity_and_age(self):
         w = self.window
