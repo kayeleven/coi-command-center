@@ -1,52 +1,64 @@
 """Investigate a saved island without connecting to the game."""
 import argparse
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 from coi import capture
 
 
-def investigate(data, reserve=None):
+@dataclass(frozen=True)
+class Material:
+    name: str
+    total: Optional[float]
+    stored: Optional[float]
+    produced: Optional[float]
+    consumed: Optional[float]
+    maintenance: Optional[float]
+
+
+@dataclass(frozen=True)
+class Report:
+    date: str
+    tick: int
+    period: str
+    reserve: Optional[float]
+    inputs: tuple[Material, ...]
+    copper: Material
+    guidance: tuple[str, ...]
+
+
+def show(value):
+    return "unknown" if value is None else f"{value:,}"
+
+
+def analyze(data, reserve=None):
     if reserve is not None and not 0 <= reserve <= 100:
         raise ValueError("Reserve must be between 0 and 100 percent")
     game = data["game"]
     stats = data["stats"]["products"]
     monthly = data["history_monthly"]["products"]
 
-    def previous(product, field):
-        series = monthly.get(product, {}).get(field) or []
-        return series[-2] if len(series) >= 2 else None
+    def material(product, name):
+        inventory = stats.get(product, {})
 
-    def show(value):
-        return "unknown" if value is None else f"{value:,}"
+        def previous(field):
+            series = monthly.get(product, {}).get(field) or []
+            return series[-2] if len(series) >= 2 else None
+
+        return Material(name, inventory.get("quantity"), inventory.get("stored"),
+                        previous("produced"), previous("consumed"), previous("consumedByMaintenance"))
 
     year, month, _ = map(int, game["date"].split("-"))
     period = f"{year - 1}-12" if month == 1 else f"{year}-{month - 1:02d}"
-    reading = "unknown" if reserve is None else f"{reserve:g}% (player observation)"
-    lines = [
-        f"Maintenance | game date {game['date']} | tick {game['tick']}",
-        f"Reserve at capture: {reading}",
-        f"Inventory at capture (stats) | Last complete month: {period} (monthly history)",
-    ]
-    empty = []
-    unused = []
-    for product, label in (("Product_Electronics", "Electronics"),
-                           ("Product_MechanicalParts", "Mechanical parts")):
-        inventory = stats.get(product, {})
-        total = inventory.get("quantity")
-        used = previous(product, "consumedByMaintenance")
-        lines.append(f"{label}: {show(total)} island total, {show(inventory.get('stored'))} stored"
-                     f" | {show(used)} used for maintenance")
-        if total == 0:
-            empty.append(label)
-        if used == 0:
-            unused.append(label)
-
-    stock = stats.get("Product_Copper", {}).get("quantity")
-    made = previous("Product_Copper", "produced")
-    consumed = previous("Product_Copper", "consumed")
-    lines.append(f"Copper: {show(stock)} island total | {show(made)} produced, {show(consumed)} consumed")
-    lines.append("Depot access and delivery to maintenance buildings are unknown.")
+    inputs = (material("Product_Electronics", "Electronics"),
+              material("Product_MechanicalParts", "Mechanical parts"))
+    copper = material("Product_Copper", "Copper")
+    empty = [item.name for item in inputs if item.total == 0]
+    unused = [item.name for item in inputs if item.maintenance == 0]
+    stock, made, consumed = copper.total, copper.produced, copper.consumed
+    lines = []
     for label in empty:
         lines.append(f"{label}: out of stock at capture. Check production and incoming supply.")
     if reserve == 0:
@@ -70,8 +82,32 @@ def investigate(data, reserve=None):
             lines.append("Copper was consumed without production. Stock remains. Check replenishment if use continues.")
         else:
             lines.append("Copper remains in stock with no recorded use last month.")
-    lines.append("This evidence cannot identify a failed building or route.")
+    return Report(game["date"], game["tick"], period, reserve, inputs, copper, tuple(lines))
+
+
+ACCESS = "Depot access and delivery to maintenance buildings are unknown."
+LIMIT = "This evidence cannot identify a failed building or route."
+
+
+def render(report):
+    reading = "unknown" if report.reserve is None else f"{report.reserve:g}% (player observation)"
+    lines = [
+        f"Maintenance | game date {report.date} | tick {report.tick}",
+        f"Reserve at capture: {reading}",
+        f"Inventory at capture (stats) | Last complete month: {report.period} (monthly history)",
+    ]
+    for item in report.inputs:
+        lines.append(f"{item.name}: {show(item.total)} island total, {show(item.stored)} stored"
+                     f" | {show(item.maintenance)} used for maintenance")
+    copper = report.copper
+    lines.append(f"Copper: {show(copper.total)} island total | {show(copper.produced)} produced, "
+                 f"{show(copper.consumed)} consumed")
+    lines.extend((ACCESS, *report.guidance, LIMIT))
     return "\n".join(lines)
+
+
+def investigate(data, reserve=None):
+    return render(analyze(data, reserve))
 
 
 if __name__ == "__main__":

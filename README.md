@@ -2,14 +2,30 @@
 
 COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data and what the planned dashboard and local assistant should do.
 
-## What runs today
+## Start Command Center on Windows
 
-- **Desktop:** Double-click `reporter/Start.cmd` to open [Island Reports 2.2](reporter/README.txt). Its interface is unchanged. Opening a ZIP here shows the existing reports. Live reports share the existing local history database.
-- **Command line:** The new [offline maintenance check](#offline-maintenance-check) reads a saved ZIP directly. It has no desktop button yet.
+Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-click **Command Center.cmd** in the project root. First launch creates a local `.venv` and downloads PySide6 Essentials from PyPI. Once installed, the dashboard runs offline.
 
-The native Command Center dashboard and local chat are planned. The optional `archive/` folder holds local legacy files and is excluded from Git.
+1. Choose **Open snapshot** (Ctrl+O) or drop a current or legacy Island Reports ZIP onto the window.
+2. Compare island totals and stored quantities at the capture tick with flows for the last complete game month. The bars show the fraction in storage. A dash means the share cannot be calculated.
+3. Type the reserve percentage observed at capture or click − and + for single points. Hold either button to jump to the next multiple of five and keep stepping by five. Scroll over the field for one point per wheel notch. Leave the field empty for an unknown reading. From blank, + sets the reading to zero. **Reset** returns it to unknown. Opening another snapshot clears the reading. The app never edits the ZIP.
+4. Use **Copy report** to copy the text investigation to your clipboard.
 
-## First milestone
+![Offline maintenance dashboard with synthetic data](docs/dashboard.png)
+
+The launcher checks for 64-bit Python in order of preference (3.12, 3.11, 3.13, 3.10, 3.9). If an existing `.venv` is incompatible or incomplete, close the app, rename that directory to an unused name such as `.venv-backup` and run the launcher again. The launcher leaves the old environment intact.
+
+For manual setup, run these commands in PowerShell from the project root. Substitute `-3.11` if using Python 3.11. For dependency updates in a working environment, run just the pip command.
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe reporter\dashboard.py
+```
+
+The dashboard currently handles saved snapshots. For live collection and ZIP export, use [Island Reports 2.2](reporter/README.txt) via `reporter/Start.cmd`. The [command-line report](#offline-maintenance-check) shares the dashboard's maintenance analysis. Both older tools still work without Qt. Local chat is planned.
+
+## First investigation
 
 Investigate a maintenance outage from a saved capture, even with the game and model offline. The player can report a 0% reserve. Show that reading with its date and source alongside electronics and mechanical parts inventories, their actual maintenance use last complete month, and copper production. Without a reading, show reserve as unknown. Explain what to inspect next without guessing which building or route failed.
 
@@ -23,7 +39,7 @@ Investigate a maintenance outage from a saved capture, even with the game and mo
 
 ## Regression tests
 
-From this directory run `python -m unittest discover -s reporter`. Private snapshot tests skip unless both paused-26-7-10.zip and legacy-26-7-10.zip are available in reporter/fixtures. Keep captures, personal history and model weights local.
+Run `.venv\Scripts\python.exe -m unittest discover -s reporter -v` from the project root. Without PySide6 the dashboard suite skips. Private snapshot tests skip unless both paused-26-7-10.zip and legacy-26-7-10.zip are available in reporter/fixtures. Keep captures, personal history and model weights local.
 
 See [Contributing](CONTRIBUTING.md) for the issue and PR workflow.
 

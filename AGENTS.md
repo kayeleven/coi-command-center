@@ -20,5 +20,6 @@
 - Bring each finding to the maintainer in chat with a link, evidence and a recommended disposition. Leave decisions here with the maintainer and Codex. A reviewer suggestion alone does not authorize a change or resolve a thread.
 - After agreement, **fix now** with verification, **defer** to a linked issue with acceptance criteria, or **dispute** with a concrete explanation. A narrower fix can address a valid concern. If evidence is missing, keep the question open.
 - With authorization, record the outcome on GitHub and link the commit, test evidence or follow-up issue before resolving the thread. Never bulk-resolve comments or count silence as agreement.
+- Claude has standing permission to resolve review threads it started, once it has verified the fix or agreed outcome for each one. Leave other threads open unless the maintainer authorizes resolving them.
 - One pass will usually suffice. There is no round quota. Consider another pass when changes introduce meaningful risk or a disagreement needs fresh review. Recheck affected behavior and CI after changes regardless of review count.
 - Leave the merge decision to the maintainer. Squash merge only with authorization, required checks passing and conversations resolved. Then clean up the merged branch and sync main.
