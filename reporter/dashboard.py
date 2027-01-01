@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
-from time import monotonic
+from time import monotonic_ns
 
 from PySide6.QtCore import Qt, QRectF, QRegularExpression, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QRegularExpressionValidator, QShortcut
@@ -117,7 +117,7 @@ class ReserveDial(QWidget):
 def collect_live(results):
     """Keep the worker independent of Qt, including when the window closes."""
     try:
-        results.put((capture(), monotonic(), None))
+        results.put((capture(), monotonic_ns(), None))
     except Exception as exc:
         results.put((None, None, str(exc) or type(exc).__name__))
 
@@ -245,7 +245,7 @@ class Dashboard(QWidget):
         self.live.setText("Refresh live" if self.captured_at is not None else "Capture live")
 
     def update_age(self):
-        seconds = max(0, int(monotonic() - self.captured_at))
+        seconds = max(0, (monotonic_ns() - self.captured_at) // 1_000_000_000)
         age = f"{seconds}s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
         self.age.setText(f"Captured {age} ago")
 

@@ -70,7 +70,10 @@ class DashboardTests(unittest.TestCase):
         self.capture_live(current)
         self.assertIn("Refresh", w.live.text())
         self.assertTrue(any("Paused at capture" in x.text() for x in w.findChildren(QLabel)))
-        with patch("dashboard.monotonic", return_value=w.captured_at + 75):
+        with patch("dashboard.monotonic_ns", return_value=w.captured_at + 59_999_999_999):
+            w.update_age()
+            self.assertEqual(w.age.text(), "Captured 59s ago")
+        with patch("dashboard.monotonic_ns", return_value=w.captured_at + 75_000_000_000):
             w.update_age()
             self.assertEqual(w.age.text(), "Captured 1m 15s ago")
         w.reading.setText("0")
