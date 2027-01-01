@@ -64,7 +64,11 @@ class Quantity(QTableWidgetItem):
         self.setToolTip(self.text())
 
     def __lt__(self, other):
-        return (self.quantity is None, self.quantity) < (other.quantity is None, other.quantity)
+        if self.quantity is None or other.quantity is None:
+            descending = self.tableWidget().horizontalHeader().sortIndicatorOrder() == Qt.DescendingOrder
+            return (self.quantity is None and other.quantity is not None if descending
+                    else self.quantity is not None and other.quantity is None)
+        return self.quantity < other.quantity
 
 
 class Island(QWidget):
@@ -144,17 +148,35 @@ class Island(QWidget):
 
     def populate(self, data, source, refreshing):
         selected = self.selected_id() if refreshing else None
-        self.source.setText(source)
-        self.source.setStyleSheet("color:#62cbbb" if source.startswith("LIVE") else "color:#ffbb54")
-        self.alerts.setPlainText("\n".join(findings(data)))
+        bars = [view.verticalScrollBar() for view in (self.alerts, self.products, self.history)]
+        positions = [bar.value() if refreshing else 0 for bar in bars]
+        # Validate and prepare the complete replacement before mutating visible widgets.
+        messages = findings(data)
         stats = data["stats"]["products"]
         catalog = data.get("products")
         entries = catalog.get("products") if isinstance(catalog, dict) else None
+        if not isinstance(entries, (list, type(None))):
+            raise ValueError("Invalid product catalog")
         names = {p["id"]: p.get("name") or p["id"] for p in entries or []
                  if isinstance(p, dict) and isinstance(p.get("id"), str)}
-        self.monthly = data["history_monthly"]["products"]
+        monthly = data["history_monthly"]["products"]
         _, months = game_dates(data["game"]["date"], count=6)
-        self.months = [month for month in months if month != "—"]
+        months = [month for month in months if month != "—"]
+        rows = []
+        for key, values in stats.items():
+            name = str(names.get(key, key.removeprefix("Product_")))
+            history = monthly.get(key)
+            if not months or not isinstance(history, dict):
+                history = {}
+            if not isinstance(values, dict):
+                values = {}
+            rows.append((key, name, [number(values.get("stored")), number(values.get("quantity")),
+                                     closed(history.get("produced"), 1), closed(history.get("consumed"), 1)]))
+
+        self.months, self.monthly = months, monthly
+        self.source.setText(source)
+        self.source.setStyleSheet("color:#62cbbb" if source.startswith("LIVE") else "color:#ffbb54")
+        self.alerts.setPlainText("\n".join(messages))
         period = self.months[-1] if self.months else "no completed month"
         self.period.setText(f"Stored and total at capture   •   Made and used: {period}   •   "
                             "Island inventory cannot confirm local delivery.")
@@ -165,24 +187,19 @@ class Island(QWidget):
             self.products.setSortingEnabled(False)
             self.products.setRowCount(0)
             self.products.setRowCount(len(stats))
-            for row, (key, values) in enumerate(stats.items()):
-                name = str(names.get(key, key.removeprefix("Product_")))
+            for row, (key, name, numbers) in enumerate(rows):
                 item = QTableWidgetItem(name)
                 item.setData(Qt.UserRole, key)
                 item.setToolTip(f"{name} ({key})")
                 self.products.setItem(row, 0, item)
-                history = self.monthly.get(key) or {}
-                values = values or {}
-                if not self.months or not isinstance(history, dict):
-                    history = {}
-                if not isinstance(values, dict):
-                    values = {}
-                numbers = [number(values.get("stored")), number(values.get("quantity")),
-                           closed(history.get("produced"), 1), closed(history.get("consumed"), 1)]
                 for col, value in enumerate(numbers, 1):
                     self.products.setItem(row, col, Quantity(value))
             self.products.setSortingEnabled(True)
         self.filter_products(preferred=selected)
+        for view, bar, position in zip((self.alerts, self.products, self.history), bars, positions):
+            if view is not self.alerts:
+                view.doItemsLayout()
+            bar.setValue(position)
 
     def filter_products(self, text=None, preferred=None):
         query = self.search.text().casefold().strip()
@@ -192,7 +209,9 @@ class Island(QWidget):
         with QSignalBlocker(self.products):
             for row in range(self.products.rowCount()):
                 item = self.products.item(row, 0)
-                visible = query in item.toolTip().casefold()
+                key = item.data(Qt.UserRole).casefold()
+                visible = (query in item.text().casefold() or query == key
+                           or query in key.removeprefix("product_"))
                 self.products.setRowHidden(row, not visible)
                 if visible:
                     count += 1

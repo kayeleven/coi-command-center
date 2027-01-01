@@ -131,6 +131,57 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(visible, ["Copper ore", "Copper"])
         self.assertEqual(island.selected_id(), "Product_Copper")
 
+    def test_failed_catalog_keeps_both_views_and_clipboard(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        w.copy.click()
+        copied = self.app.clipboard().text()
+        original = w.report
+        bad = snapshot()
+        bad["products"]["products"] = 42
+        path = self.path.with_name("bad-catalog.zip")
+        coi.archive(bad, path)
+        w.load(path)
+        self.assertIn("Previous snapshot", w.error.text())
+        self.assertIs(w.report, original)
+        w.copy.click()
+        self.assertEqual(self.app.clipboard().text(), copied)
+        self.assertEqual(w.island.products.rowCount(), 10)
+
+    def test_island_refresh_retains_scroll(self):
+        w = self.window
+        w.resize(940, 510)
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        bars = [x.verticalScrollBar() for x in (w.island.alerts, w.island.products)]
+        for bar in bars:
+            self.assertGreater(bar.maximum(), 0)
+            bar.setValue(bar.maximum())
+        positions = [bar.value() for bar in bars]
+        self.capture_live(island_snapshot())
+        self.assertEqual([bar.value() for bar in bars], positions)
+
+    def test_island_search_ignores_id_prefix(self):
+        self.capture_live(island_snapshot())
+        island = self.window.island
+        island.search.setText("pro")
+        self.assertIsNone(island.selected_id())
+        for query in ("copperore", "Product_CopperOre"):
+            island.search.setText(query)
+            self.assertEqual(island.selected_id(), "Product_CopperOre")
+
+    def test_unknown_sorts_after_zero_and_positive_values(self):
+        d = island_snapshot()
+        del d["stats"]["products"]["Product_Glass"]["stored"]
+        self.capture_live(d)
+        table = self.window.island.products
+        for order in (Qt.DescendingOrder, Qt.AscendingOrder):
+            table.sortItems(1, order)
+            self.assertEqual(table.item(9, 1).text(), "unknown")
+            self.assertEqual(table.item(8 if order == Qt.DescendingOrder else 0, 1).text(), "0")
+
     def test_partial_archive_explorer(self):
         w = self.window
         w.load(self.path)
