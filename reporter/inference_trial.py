@@ -10,9 +10,10 @@ from pathlib import Path
 import re
 import shutil
 import socket
-import subprocess
 import sys
 import time
+
+from inference_process import owned_process
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
@@ -73,8 +74,7 @@ def server(exe, model, projector, context, device=None):
     if projector:
         args.extend(["--mmproj", str(projector)])
     start = time.perf_counter()
-    process = subprocess.Popen(args)
-    try:
+    with owned_process(args) as process:
         while time.perf_counter() - start < 300:
             if process.poll() is not None:
                 if process.returncode & 0xffffffff == 0xc0e90002:
@@ -92,14 +92,6 @@ def server(exe, model, projector, context, device=None):
             raise TimeoutError("Server not ready after five minutes.")
         ready = time.perf_counter()
         yield port, start, ready
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
 
 
 @dataclass
