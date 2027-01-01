@@ -84,8 +84,8 @@ def analyze(data, reserve=None):
               material("Product_MechanicalParts", "Mechanical parts"))
     copper = material("Product_Copper", "Copper")
     empty = [item.name for item in inputs if item.total == 0]
-    gaps = [item for item in inputs if item.usage.sustained_gap]
-    unused = [item.name for item in inputs if item.maintenance == 0 and not item.usage.sustained_gap]
+    gaps = [item for item in inputs if item.usage.classification]
+    unused = [item.name for item in inputs if item.maintenance == 0 and not item.usage.classification]
     stock, made, consumed = copper.total, copper.produced, copper.consumed
     lines = []
     for label in empty:
@@ -95,11 +95,11 @@ def analyze(data, reserve=None):
     elif reserve is None:
         lines.append("Check the maintenance reserve in game. Inventory alone cannot establish service health.")
     for item in gaps:
-        lines.append(f"{item.name}: no maintenance use for 3 completed months after use in "
-                     f"{item.usage.active_months} of the last 12 completed months.")
+        lines.append(item.usage.describe("Maintenance", item.name))
     if unused:
-        lines.append(f"No maintenance use in {period}: {', '.join(unused)}. "
-                     "Idle months can reflect intermittent demand.")
+        lines.append(f"No maintenance use in {period}: {', '.join(unused)}.")
+        if any(item.usage.intermittent for item in inputs if item.name in unused):
+            lines.append("Earlier use resumed after an idle period, consistent with intermittent demand.")
     if gaps or unused:
         if reserve == 0:
             lines.append("Check demand and deliveries. Current stock may have arrived later.")

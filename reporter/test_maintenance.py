@@ -90,27 +90,48 @@ class MaintenanceTests(unittest.TestCase):
         for reserve, advice in [(0, "Reserve depleted"), (None, "Check the maintenance reserve"),
                                 (100, "full reserve"), (42, "Check maintenance demand")]:
             report = investigate(self.data, reserve)
-            self.assertIn("no maintenance use for 3 completed months", report)
+            self.assertIn("Established interruption | Maintenance use of Electronics absent for at least 3 completed months", report)
             self.assertIn(advice, report)
         self.assertNotIn("Check demand and deliveries", investigate(self.data, 100))
 
     def test_alert_and_report_agree(self):
         from diagnostics import Processes, diagnostics
         for closed, expected in [
-            ([1] * 6 + [0, 0, 0], True),
-            ([1] * 5 + [0, 0, 0], False),
-            ([1] * 6 + [0, None, 0], False),
-            ([1] * 6 + [0, 0], False),
-            ([1] * 6 + [0] * 7, False),  # First positive is outside the 12-month window.
+            ([1] * 6 + [0] * n, "Established interruption") for n in (3, 6, 7, 12)
+        ] + [
+            ([1] * 5 + [0] * 3, "Possible interruption"),
+            ([1] * 3 + [0] * 3, "Possible interruption"),
+            ([1] * 6 + [0, None, 0], None),
+            ([1] * 6 + [0, 0], None),
+            ([0] * 12, "Limited history"),
+            ([1] * 6 + [0] * 10 + [1, 1] + [0] * 3, "Limited history"),
+            ([1] + [0] * 10 + [1] + [0] * 3, "Intermittent demand"),
         ]:
             with self.subTest(closed=closed):
                 d = data()
                 series = closed + [5]
+                d["stats"]["products"]["i"]["consumedByMaintenance"] = [0, 0, 0, 1, 1]
                 d["history_monthly"]["products"]["i"]["consumedByMaintenance"] = series
                 alerts = diagnostics(list(coi.metrics(d)), Processes(d), full=True)
-                self.assertEqual(any("Maintenance use of Iron absent" in a for a in alerts), expected)
                 self.history["Product_Electronics"] = dict(consumedByMaintenance=series)
-                self.assertEqual("no maintenance use for 3 completed months" in investigate(self.data), expected)
+                report = investigate(self.data, 0)
+                if expected:
+                    self.assertIn(expected + " | Maintenance use of Iron", " ".join(alerts))
+                    self.assertIn(expected + " | Maintenance use of Electronics", report)
+                    self.assertIn("Reserve depleted", report)
+                else:
+                    self.assertNotIn("Maintenance use of Iron absent", " ".join(alerts))
+                    self.assertNotIn("Maintenance use of Electronics absent", report)
+
+    def test_baseline_counts_and_partial_data(self):
+        for prior, detail in [([2]*6, "6 of 6 known prior months"),
+                              ([2]*6 + [0, None, 2], "7 of 8 known prior months showed use (1 missing)"),
+                              ([], "No prior usage data available")]:
+            self.history["Product_Electronics"] = dict(consumedByMaintenance=prior + [0]*12 + [3])
+            report = investigate(self.data, 0)
+            self.assertIn("at least 12 completed months", report)
+            self.assertIn(detail, report)
+            self.assertNotIn("intermittent demand", report)
 
     def test_copper_context(self):
         self.history["Product_Copper"] = dict(produced=[0, 9], consumed=[3, 0])

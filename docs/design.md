@@ -15,7 +15,16 @@ If an old snapshot lacks the maintenance series, report **unknown**. If the play
 
 ## Interpreting service history
 
-For maintenance, settlement and fuel use, look back up to twelve **completed** game months. Flag a sustained gap when at least six of those months recorded positive use and the most recent three each recorded exactly zero. The three idle months are inside the twelve-month window. A missing value interrupts the evidence for a gap. Ignore the current partial month even when it already shows activity.
+For maintenance, settlement and fuel use, count consecutive measured zeros back from the last completed month. Stop at missing data or positive use. Ignore the partial current month. After three consecutive zeros, report at least the observed streak length and look back up to twelve months **before** that streak. Count known and active months separately. Missing months never count as inactivity.
+
+| Earlier evidence | Interpretation |
+| --- | --- |
+| Six or more months with positive use | Established interruption |
+| Three to five months with positive use | Possible interruption |
+| Fewer than three active months, all twelve known and a prior return to use after an idle period | Intermittent demand |
+| Other sparse or incomplete evidence | Limited history |
+
+The classification describes a gap in recorded use. It cannot establish the cause or whether the service has failed. A truncated capture can lose the baseline entirely. Keep showing the observed streak even then. General alerts skip service and product combinations with no evidence of use anywhere in the available counters or history. The maintenance view always examines both named inputs.
 
 The dashboard and CLI show the latest three completed months in chronological order. Short histories are padded with unknowns on the left. The last column matches the maintenance figure in Material Flow. An isolated zero can reflect intermittent demand.
 

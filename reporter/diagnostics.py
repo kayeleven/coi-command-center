@@ -1,7 +1,7 @@
 """COI material accounting and evidence-based inspection suggestions."""
 from collections import defaultdict
-from statistics import mean
 from dataclasses import dataclass
+from statistics import mean
 from typing import Optional
 
 FLOWS = (
@@ -15,18 +15,56 @@ FLOWS = (
 @dataclass(frozen=True)
 class ServiceUse:
     recent: tuple[Optional[float], ...]
+    idle_months: int
     active_months: int
+    known_months: int
+    window_months: int
+    intermittent: bool
 
     @property
-    def sustained_gap(self):
-        return self.active_months >= 6 and self.recent == (0, 0, 0)
+    def classification(self):
+        if self.idle_months < 3:
+            return None
+        if self.active_months >= 6:
+            return "Established interruption"
+        if self.active_months >= 3:
+            return "Possible interruption"
+        if self.intermittent and self.known_months == 12:
+            return "Intermittent demand"
+        return "Limited history"
+
+    def describe(self, service, name):
+        detail = (f"{self.active_months} of {self.known_months} known prior months showed use"
+                  if self.known_months else "no prior usage data available")
+        missing = self.window_months - self.known_months
+        if missing:
+            detail += f" ({missing} missing)"
+        return (f"{self.classification} | {service} use of {name} absent for at least "
+                f"{self.idle_months} completed months. {detail.capitalize()}.")
 
 
 def service_use(series):
-    """Use the last 12 closed months. Missing samples never establish inactivity."""
-    closed = (series or [])[:-1][-12:]
+    """Count observed inactivity before taking a separate pre-gap baseline."""
+    closed = (series or [])[:-1]
     recent = ((None,) * 3 + tuple(closed))[-3:]
-    return ServiceUse(recent, sum(n is not None and n > 0 for n in closed))
+    start = len(closed)
+    while start and closed[start - 1] == 0:
+        start -= 1
+    baseline = closed[max(0, start - 12):start]
+    known = [n for n in baseline if n is not None]
+    active = sum(n > 0 for n in known)
+    # Require observed use, an idle spell, then renewed use without missing samples.
+    intermittent = False
+    seen_use = seen_idle = False
+    for n in baseline:
+        if n is None:
+            seen_use = seen_idle = False
+        elif n > 0:
+            intermittent |= seen_idle
+            seen_use = True
+        elif seen_use:
+            seen_idle = True
+    return ServiceUse(recent, len(closed) - start, active, len(known), len(baseline), intermittent)
 
 
 def day_number(date):
@@ -156,8 +194,10 @@ def diagnostics(rows, graph, full=False):
             if field in s and any(s[field]):
                 critical = True
                 systems[label + " qty/use"].append(f"{name} {q}/{s[field][1]}")
-            if service_use(h.get(field)).sustained_gap:
-                add(2, f"Observed | {label} use of {name} absent for 3 months. Check demand and delivery.")
+            usage = service_use(h.get(field))
+            if usage.classification and (usage.active_months or any(s.get(field) or [])):
+                priority = 2 if usage.active_months >= 6 else 3 if usage.active_months >= 3 else 4
+                add(priority, usage.describe(label, name) + " Check demand and delivery.")
         if i == "Product_Water" and "consumedByFarms" in s:
             farm = sum(n for (period, key, side, item), n in graph.activity.items()
                        if period == "sources" and side == "produced" and item == i
