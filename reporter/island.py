@@ -144,6 +144,7 @@ class Island(QWidget):
             QTableWidget::item {padding:4px;}
             QTableWidget::item:selected {background:#22584f; color:#ffffff;}
         """)
+        self.pending_positions = None
         self.monthly = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 12, 0, 0)
@@ -185,6 +186,7 @@ class Island(QWidget):
         self.products.setAccessibleName("Resources")
         self.products.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
         self.products.setColumnWidth(0, 185)
+        self.products.horizontalHeader().setSectionsClickable(True)
         self.products.setSortingEnabled(True)
         self.products.sortItems(0)
         body.addWidget(self.products, 1, 0)
@@ -213,8 +215,11 @@ class Island(QWidget):
 
     def populate(self, data, source, refreshing):
         selected = self.selected_id() if refreshing else None
-        bars = [view.verticalScrollBar() for view in (self.alerts, self.products, self.history)]
-        positions = [bar.value() if refreshing else 0 for bar in bars]
+        positions = (0, 0, 0)
+        if refreshing:
+            positions = self.pending_positions or tuple(
+                view.verticalScrollBar().value() for view in (self.alerts, self.products, self.history)
+            )
         # Validate and prepare the complete replacement before mutating visible widgets.
         messages = findings(data)
         stats = data["stats"]["products"]
@@ -264,10 +269,21 @@ class Island(QWidget):
                     self.products.setItem(row, col, Quantity(value))
             self.products.setSortingEnabled(True)
         self.filter_products(preferred=selected)
-        for view, bar, position in zip((self.alerts, self.products, self.history), bars, positions):
+        # Hidden tables can reset their scroll range when Qt lays them out on show.
+        self.pending_positions = positions if refreshing and not self.isVisible() else None
+        self.restore_positions(positions)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.pending_positions is not None:
+            self.restore_positions(self.pending_positions)
+            self.pending_positions = None
+
+    def restore_positions(self, positions):
+        for view, position in zip((self.alerts, self.products, self.history), positions):
             if view is not self.alerts:
                 view.doItemsLayout()
-            bar.setValue(position)
+            view.verticalScrollBar().setValue(position)
 
     def filter_products(self, text=None, preferred=None):
         query = self.search.text().casefold().strip()

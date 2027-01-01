@@ -190,6 +190,13 @@ class DashboardTests(unittest.TestCase):
         self.capture_live(island_snapshot())
         self.assertEqual([bar.value() for bar in bars], positions)
 
+        w.tabs.setCurrentIndex(0)
+        self.capture_live(island_snapshot())
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        self.assertEqual([bar.value() for bar in bars], positions)
+
     def test_island_search_ignores_id_prefix(self):
         self.capture_live(island_snapshot())
         island = self.window.island
@@ -203,11 +210,20 @@ class DashboardTests(unittest.TestCase):
         d = island_snapshot()
         del d["stats"]["products"]["Product_Glass"]["stored"]
         self.capture_live(d)
+        self.window.tabs.setCurrentIndex(1)
+        self.app.processEvents()
         table = self.window.island.products
-        for order in (Qt.DescendingOrder, Qt.AscendingOrder):
-            table.sortItems(1, order)
+        header = table.horizontalHeader()
+        point = QPoint(header.sectionViewportPosition(1) + 10, header.height() // 2)
+        orders = set()
+        for _ in range(2):
+            QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=point)
+            self.assertEqual(header.sortIndicatorSection(), 1)
+            order = header.sortIndicatorOrder()
+            orders.add(order)
             self.assertEqual(table.item(9, 1).text(), "unknown")
             self.assertEqual(table.item(8 if order == Qt.DescendingOrder else 0, 1).text(), "0")
+        self.assertEqual(orders, {Qt.AscendingOrder, Qt.DescendingOrder})
 
     def test_partial_archive_explorer(self):
         w = self.window
