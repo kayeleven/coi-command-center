@@ -11,10 +11,11 @@ from PySide6.QtCore import Qt, QRectF, QRegularExpression, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QRegularExpressionValidator, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QLineEdit, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QLabel, QProgressBar, QPushButton, QScrollArea, QTabBar, QVBoxLayout, QWidget,
 )
 
 from coi import capture
+from island import Island
 from maintenance import ACCESS, LIMIT, analyze, render, show
 
 STYLE = """
@@ -27,6 +28,8 @@ QLabel#amber { color:#ffbb54; font-size:13px; font-weight:700; }
 QLabel#muted { color:#aebdc8; font-size:14px; }
 QLabel#value { font: 16px "Consolas"; }
 QLabel#live { color:#62cbbb; font-size:13px; font-weight:700; }
+QTabBar::tab { color:#aebdc8; padding:8px 20px; border-bottom:2px solid #344049; }
+QTabBar::tab:selected { color:#ffbb54; border-bottom:2px solid #ffbb54; }
 QLabel#error { color:#ffad97; }
 QPushButton, QLineEdit { background:#253039; border:1px solid #43515c;
     border-radius:6px; padding:8px 14px; font-weight:600; }
@@ -170,10 +173,26 @@ class Dashboard(QWidget):
         self.error = label("", "error", True)
         self.error.hide()
         root.addWidget(self.error)
+        self.tabs = QTabBar()
+        self.tabs.addTab("Maintenance")
+        self.tabs.addTab("Island")
+        self.tabs.setExpanding(False)
+        self.tabs.hide()
+        root.addWidget(self.tabs)
+        self.island = Island()
+        self.island.setMinimumWidth(890)
+        self.island.hide()
+        root.addWidget(self.island)
+        self.tabs.currentChanged.connect(self.switch_view)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         root.addWidget(self.scroll)
         self.welcome()
+
+    def switch_view(self, index):
+        self.scroll.setVisible(index == 0)
+        self.island.setVisible(index == 1)
+        self.copy.setText("Copy findings" if index else "Copy report")
 
     def welcome(self):
         page = QWidget()
@@ -186,7 +205,7 @@ class Dashboard(QWidget):
         column.addWidget(frame)
         for text, role in [
             ("LIVE   •   ARCHIVE", "amber"),
-            ("Investigate maintenance", "title"),
+            ("Inspect your island", "title"),
             ("Drop an Island Reports ZIP here or choose Capture live (F5).", ""),
             ("For live capture, run web_api_start in the game console.", "muted"),
         ]:
@@ -258,6 +277,7 @@ class Dashboard(QWidget):
         seconds = max(0, (monotonic_ns() - self.captured_at) // 1_000_000_000)
         age = f"{seconds}s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
         self.age.setText(f"Captured {age} ago")
+        self.island.age.setText(self.age.text())
 
     def show_failure(self, message):
         if self.data is not None:
@@ -287,7 +307,12 @@ class Dashboard(QWidget):
         keep = refreshing and same_capture(self.data["game"], game)
         previous = self.reading.text() if keep else ""
         report = analyze(data)
-        replacement = self.build_page(source, report, live)
+        heading = f"{source}    •    Game date  {report.date}"
+        if not live:
+            heading += f"    •    Tick  {report.tick:,}"
+        replacement = self.build_page(heading, report, live)
+        self.island.populate(data, heading, refreshing)
+        self.island.age.clear()
         self.clock.stop()
         self.error.hide()
         page, self.reading, self.dial, self.notes, self.minus, self.plus, self.age = replacement
@@ -302,10 +327,11 @@ class Dashboard(QWidget):
             self.refresh()
         # Populate the notes before Qt measures the replacement page and its scroll range.
         self.set_page(page)
+        self.tabs.show()
         self.copy.show()
         self.scroll.verticalScrollBar().setValue(position)
 
-    def build_page(self, source, report, live):
+    def build_page(self, heading, report, live):
         page = QWidget()
         page.setObjectName("page")
         column = QVBoxLayout(page)
@@ -313,9 +339,6 @@ class Dashboard(QWidget):
         column.setSpacing(14)
         column.addWidget(label("Maintenance", "title"))
         metadata = QHBoxLayout()
-        heading = f"{source}    •    Game date  {report.date}"
-        if not live:
-            heading += f"    •    Tick  {report.tick:,}"
         metadata.addWidget(label(heading, "live" if live else "amber", True), 1)
         age = label("", "muted") if live else None
         if live:
@@ -463,7 +486,11 @@ class Dashboard(QWidget):
         self.notes.setText("\n".join(f"•   {line}" for line in self.report.guidance) or "No additional checks suggested for this reading.")
 
     def copy_report(self):
-        QApplication.clipboard().setText(render(self.report, live=self.captured_at is not None))
+        if self.tabs.currentIndex() == 1:
+            text = self.island.source.text() + "\n" + self.island.alerts.toPlainText()
+        else:
+            text = render(self.report, live=self.captured_at is not None)
+        QApplication.clipboard().setText(text)
 
 
 if __name__ == "__main__":

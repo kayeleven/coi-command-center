@@ -160,7 +160,7 @@ def pressure(r):
     return growing and (at_capacity(r) or stopped)
 
 
-def diagnostics(rows, graph, full=False):
+def diagnostics(rows, graph, full=False, *, findings_only=False):
     index = {r["id"]: r for r in rows}
     issues = []
     systems = defaultdict(list)
@@ -251,6 +251,8 @@ def diagnostics(rows, graph, full=False):
                     f"{key[1] or key[0]} - {check}.")
                 break
     issues.sort(key=lambda item: item[0])
+    if findings_only:
+        return [message for _, message in issues]
     limit = len(issues) if full else 8
     lines = [msg for _, msg in issues[:limit]] or ["No priority exceptions detected."]
     if len(issues) > limit:

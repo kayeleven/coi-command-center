@@ -36,6 +36,29 @@ def snapshot(legacy=False):
     return d
 
 
+def island_snapshot():
+    d = data()
+    for series in d.values():
+        series["date"] = "8-2-10"
+        series["products"] = [] if series is d["products"] else {}
+    for name, total, made, used in [
+        ("Coal", 0, 30, 45), ("Copper", 82, 40, 56), ("Copper ore", 430, 120, 110),
+        ("Diesel", 205, 70, 62), ("Electronics", 9, 8, 10), ("Glass", 0, 0, 0),
+        ("Iron", 384, 130, 125), ("Mechanical parts", 129, 48, 42),
+        ("Sand", 291, 95, 80), ("Water", 1220, 500, 420),
+    ]:
+        key = "Product_" + name.title().replace(" ", "")
+        d["products"]["products"].append(dict(id=key, name=name))
+        d["stats"]["products"][key] = dict(quantity=total, stored=total * 3 // 4,
+                                            storageCapacity=1500, produced=[0, made, 0, 0, made],
+                                            consumed=[0, used, 0, 0, used])
+        d["history_daily"]["products"][key] = dict(quantity=[total, total, total])
+        d["history_monthly"]["products"][key] = dict(
+            produced=[made, made * 2, made, made // 2, made, made, 999],
+            consumed=[used, used, used, used, used * 2, used, 999], dumped=[0]*7)
+    return d
+
+
 class DashboardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -62,6 +85,63 @@ class DashboardTests(unittest.TestCase):
             self.window.live.click()
             self.wait_for_live()
             collect.assert_called_once_with()
+
+    def test_island_findings_and_history(self):
+        w = self.window
+        d = island_snapshot()
+        self.capture_live(d)
+        w.tabs.setCurrentIndex(1)
+        island = w.island
+        first = island.alerts.toPlainText().splitlines()[0]
+        self.assertIn("Coal at zero", first)
+        self.assertIn(first, coi.render(d, "alerts"))
+        self.assertEqual(island.products.rowCount(), 10)
+        island.search.setText("Product_CopperOre")
+        self.assertEqual(island.title.text(), "Copper ore")
+        self.assertEqual(island.history.item(0, 0).text(), "Aug Y7")
+        self.assertEqual(island.history.item(5, 0).text(), "Jan Y8")
+        self.assertEqual(island.history.item(5, 1).text(), "120")
+        w.copy.click()
+        self.assertIn(first, self.app.clipboard().text())
+        island.search.setText("nothing")
+        self.assertIsNone(island.selected_id())
+        self.assertEqual(island.history.rowCount(), 0)
+
+    def test_island_sort_and_refresh(self):
+        w = self.window
+        d = island_snapshot()
+        self.capture_live(d)
+        w.tabs.setCurrentIndex(1)
+        island = w.island
+        island.products.sortItems(2, Qt.DescendingOrder)
+        self.assertEqual(island.products.item(0, 0).text(), "Water")
+        island.search.setText("copper")
+        island.products.selectRow(next(i for i in range(10) if island.products.item(i, 0).text() == "Copper"))
+        updated = island_snapshot()
+        updated["stats"]["products"]["Product_Copper"]["quantity"] = 501
+        self.capture_live(updated)
+        self.assertEqual(w.tabs.currentIndex(), 1)
+        self.assertEqual(island.search.text(), "copper")
+        self.assertEqual(island.selected_id(), "Product_Copper")
+        self.assertEqual(island.products.item(island.products.currentRow(), 2).text(), "501")
+        self.assertEqual(island.title.text(), "Copper")
+        island.products.sortItems(0, Qt.DescendingOrder)
+        visible = [island.products.item(i, 0).text() for i in range(10)
+                   if not island.products.isRowHidden(i)]
+        self.assertEqual(visible, ["Copper ore", "Copper"])
+        self.assertEqual(island.selected_id(), "Product_Copper")
+
+    def test_partial_archive_explorer(self):
+        w = self.window
+        w.load(self.path)
+        w.reading.setText("50")
+        w.tabs.setCurrentIndex(1)
+        w.island.search.setText("copper")
+        self.assertIn("unavailable", w.island.alerts.toPlainText())
+        self.assertEqual(w.island.history.item(5, 1).text(), "0")
+        self.assertEqual(w.island.history.item(5, 3).text(), "unknown")
+        w.tabs.setCurrentIndex(0)
+        self.assertEqual(w.report.reserve, 50)
 
     def test_live_refresh_identity_and_age(self):
         w = self.window

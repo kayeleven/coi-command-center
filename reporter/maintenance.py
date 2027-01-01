@@ -12,14 +12,14 @@ from diagnostics import ServiceUse, service_use
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
-def game_dates(raw):
+def game_dates(raw, count=3):
     # COI uses 30-day months, including February.
     year, month, day = map(int, raw.split("-"))
     if not 1 <= month <= 12 or not 1 <= day <= 30 or year < 1:
         raise ValueError("Invalid game date")
     current = 12 * year + month - 1
     months = tuple(f"{MONTHS[index % 12]} Y{index // 12}" if index >= 12 else "—"
-                   for index in range(current - 3, current))
+                   for index in range(current - count, current))
     return f"{MONTHS[month - 1]} {day}, Year {year}", months
 
 

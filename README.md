@@ -1,6 +1,6 @@
 # COI Command Center
 
-COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data and what the planned dashboard and local assistant should do.
+COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data and how the dashboard works and what the planned local assistant should do.
 
 ## Start Command Center on Windows
 
@@ -12,6 +12,16 @@ Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-clic
 4. Use **Copy report** to copy the text investigation to your clipboard.
 
 ![Offline maintenance dashboard with synthetic data](docs/dashboard.png)
+
+### Explore the island
+
+Select **Island** after loading an archive or a live capture. Inspect the reporter's ranked findings, search for a product by name or ID, and click column headers to sort. **Copy findings** copies the capture label and inspection list.
+
+The resource list includes inactive products with statistics. Catalog entries without statistics are excluded. Select a row to compare production, consumption and dumping across up to six completed game months. Missing readings appear as unknown. Some older archives lack disposal history. Live refresh retains your tab, search and selected product when available.
+
+![Island explorer with synthetic data](docs/island.png)
+
+### Windows setup details
 
 The launcher checks for 64-bit Python in order of preference (3.12, 3.11, 3.13, 3.10, 3.9). If an existing `.venv` is incompatible or incomplete, close the app, rename that directory to an unused name such as `.venv-backup` and run the launcher again. The launcher leaves the old environment intact.
 
