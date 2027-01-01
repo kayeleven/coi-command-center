@@ -354,6 +354,27 @@ class DashboardTests(unittest.TestCase):
                 self.assertNotIn("No longer listed", report)
                 self.assertIn("No changes in total", report)
 
+    def test_changes_empty_partial_period_after_rollover(self):
+        for period, start, end in (("sources_current", "8-2-30", "8-3-1"),
+                                   ("sources_year", "8-12-30", "9-1-1")):
+            with self.subTest(period=period):
+                for tick, date in ((10, start), (11, end), (12, end), (13, end)):
+                    d = island_snapshot()
+                    d["game"].update(tick=tick, date=date, sessionId=period)
+                    d[period] = {"products": {}}
+                    if tick in (10, 12):
+                        d[period]["products"]["Product_Copper"] = {
+                            "produced": dict(rows=[dict(recipe="smelt", quantity=20)])}
+                    if tick == 13:
+                        del d[period]
+                    self.capture_live(d)
+                    report = self.window.changes.report
+                    if tick in (11, 12):
+                        self.assertIn("Continuing |", report)
+                        self.assertNotIn("coverage changed", report)
+                    if tick == 13:
+                        self.assertIn("coverage changed", report)
+
     def test_changes_header_clicks_and_refresh(self):
         w = self.window
         self.capture_live(island_snapshot())

@@ -31,7 +31,10 @@ def findings(data):
         services = {(row["id"], field) for row in rows
                     for field in ("consumedByMaintenance", "consumedBySettlements", "consumedAsFuel")
                     if any(value is not None for value in (row["history"].get(field) or [])[:-1])}
-        periods = {period for period, *_ in processes.activity}
+        # An unfinished month or year can legitimately have no activity until its first event.
+        partial = {"sources_current", "sources_year"}
+        periods = {period for period, *_ in processes.activity if period not in partial}
+        periods.update(period for period in partial if isinstance(data.get(period, {}).get("products"), dict))
     except (KeyError, TypeError, IndexError, ValueError, AttributeError, ArithmeticError):
         return ["Ranked checks unavailable. This capture has incomplete or invalid product data."], None
     messages = list(results.values()) or ["No priority exceptions detected by the available checks."]
