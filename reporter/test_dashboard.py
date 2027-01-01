@@ -541,6 +541,71 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("New |", self.window.changes.report)
         self.assertNotIn("No longer listed |", self.window.changes.report)
 
+    def automatic_read(self, data):
+        with patch("dashboard.capture", return_value=data) as collect:
+            self.window.monitor.timer.timeout.emit()
+            self.wait_for_live()
+            collect.assert_called_once_with()
+
+    def test_monitor_preserves_changes_scroll(self):
+        w = self.window
+        w.resize(1000, 550)
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(2)
+        w.monitor.setCurrentIndex(1)
+
+        def reading(tick):
+            d = island_snapshot()
+            d["game"].update(tick=tick, isPaused=True)
+            for stats in d["stats"]["products"].values():
+                stats["stored"] += tick
+            return d
+
+        self.automatic_read(reading(11))
+        bars = [view.verticalScrollBar() for view in (w.changes.alerts, w.changes.products)]
+        for bar in bars:
+            self.assertGreater(bar.maximum(), 0)
+            bar.setValue(min(3, bar.maximum()))
+        positions = [bar.value() for bar in bars]
+        for tick in (11, 12):
+            self.automatic_read(reading(tick))
+            self.assertEqual([bar.value() for bar in bars], positions)
+        w.tabs.setCurrentIndex(1)
+        self.automatic_read(reading(13))
+        self.automatic_read(reading(14))
+        w.tabs.setCurrentIndex(2)
+        self.app.processEvents()
+        self.assertEqual([bar.value() for bar in bars], positions)
+
+    def test_monitor_restores_reserve_cursor(self):
+        w = self.window
+        self.capture_live(snapshot())
+        w.monitor.setCurrentIndex(1)
+        QTest.mouseClick(w.reading, Qt.LeftButton)
+        self.automatic_read(snapshot())
+        self.assertTrue(w.reading.hasFocus())
+        QTest.keyClicks(w.reading, "24")
+        w.reading.setCursorPosition(1)
+        QTest.qWait(3300)
+        self.assertFalse(w.edit_guard.isActive())
+        self.automatic_read(snapshot())
+        self.assertTrue(w.reading.hasFocus())
+        self.assertEqual(w.reading.cursorPosition(), 1)
+        self.assertEqual(w.reading.text(), "24")
+        w.reading.setSelection(0, 1)
+        self.automatic_read(snapshot())
+        self.assertEqual(w.reading.selectedText(), "2")
+        QTest.keyClicks(self.app.focusWidget(), "3")
+        self.assertEqual(w.report.reserve, 34)
+        w.edit_guard.stop()
+        advanced = snapshot()
+        advanced["game"]["tick"] += 1
+        self.automatic_read(advanced)
+        self.assertIsNone(w.report.reserve)
+        self.assertTrue(w.reading.hasFocus())
+        QTest.keyClicks(self.app.focusWidget(), "7")
+        self.assertEqual(w.report.reserve, 7)
+
     def test_monitor_timer_retry_and_f5(self):
         w = self.window
         self.assertTrue(w.monitor.isHidden())

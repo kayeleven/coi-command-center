@@ -88,6 +88,7 @@ class Changes(QWidget):
     def __init__(self):
         super().__init__()
         self.previous = self.latest = None
+        self.pending_positions = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 12, 0, 0)
         meta = QHBoxLayout()
@@ -132,6 +133,14 @@ class Changes(QWidget):
         # Leave room for the frame and a vertical scrollbar.
         minimum = max(200, section) + (len(COLUMNS) - 1) * section + 36
         self.setMinimumWidth(max(890, minimum))
+        if self.pending_positions is not None:
+            self.restore_positions(self.pending_positions)
+            self.pending_positions = None
+
+    def restore_positions(self, positions):
+        self.products.doItemsLayout()
+        self.alerts.verticalScrollBar().setValue(positions[0])
+        self.products.verticalScrollBar().setValue(positions[1])
 
     @property
     def report(self):
@@ -161,6 +170,8 @@ class Changes(QWidget):
             return "Same game tick. Refresh after game time advances."
 
     def populate(self, game, source, inventory, checks):
+        positions = self.pending_positions or (self.alerts.verticalScrollBar().value(),
+                                               self.products.verticalScrollBar().value())
         self.source.setText(source)
         self.age.clear()
         last = self.latest
@@ -171,6 +182,8 @@ class Changes(QWidget):
         self.spacer.setVisible(status is not None)
         self.products.setRowCount(0)
         if status:
+            self.pending_positions = None
+            self.alerts.clear()
             self.interval.setText(status)
             self.report_lines = [source, status]
             return
@@ -199,7 +212,9 @@ class Changes(QWidget):
             for column, value in enumerate(values, 1):
                 self.products.setItem(row, column, Quantity(value))
         self.products.setSortingEnabled(True)
-        self.products.scrollToTop()
+        # A hidden table may have no scroll range until Qt lays it out again.
+        self.pending_positions = positions if not self.isVisible() else None
+        self.restore_positions(positions)
         self.report_lines = lines
         # A repeated tick still displays its comparison but cannot raise a fresh notice.
         if before is last:

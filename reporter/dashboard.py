@@ -386,6 +386,12 @@ class Dashboard(QWidget):
         position = self.scroll.verticalScrollBar().value() if refreshing else 0
         keep = refreshing and same_capture(self.data["game"], game)
         previous = self.reading.text() if keep else ""
+        restore_focus = refreshing and self.focusWidget() is self.reading
+        if restore_focus and keep:
+            cursor = self.reading.cursorPosition()
+            anchor = self.reading.selectionStart()
+            if anchor == cursor:
+                anchor = self.reading.selectionEnd()
         report = analyze(data)
         heading = f"{source}    •    Game date  {report.date}"
         if not live:
@@ -419,6 +425,13 @@ class Dashboard(QWidget):
         self.tabs.show()
         self.switch_view(self.tabs.currentIndex())
         self.copy.show()
+        if restore_focus:
+            self.reading.setFocus(Qt.OtherFocusReason)
+            if keep:
+                if anchor < 0:
+                    self.reading.setCursorPosition(cursor)
+                else:
+                    self.reading.setSelection(anchor, cursor - anchor)
         self.scroll.verticalScrollBar().setValue(position)
 
     def build_page(self, heading, report, live):
