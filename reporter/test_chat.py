@@ -1,6 +1,7 @@
 import io
 import os
 from contextlib import contextmanager
+import json
 from pathlib import Path
 from threading import Event
 import unittest
@@ -89,6 +90,44 @@ class ChatTests(unittest.TestCase):
         self.wait(lambda: len(panel.history) == 4)
         self.assertEqual(panel.transcript.toPlainText().count("Status: idle"), 2)
         self.assertEqual(self.requests.call_args.args[2]["messages"][2]["content"], "**Status**: idle")
+
+    def test_live_markdown_only_renders_content_and_keeps_completed_source(self):
+        panel = self.panel
+        finish = Event()
+        self.addCleanup(finish.set)
+        markdown = "# Audit\n\n**Coal**\n\n|Area|State|\n|---|---|\n|Alder|Idle|"
+        tail = "\n\n[Guide](https://example.com)\n\n## Findings\n\n- Stable"
+
+        def chunks():
+            for delta in ({"reasoning_content": "hidden"}, {"reasoning": "private"},
+                          {"content": markdown}):
+                yield b"data: " + json.dumps({"choices": [{"delta": delta}]}).encode() + b"\n"
+            finish.wait(5)
+            yield b"data: " + json.dumps({"choices": [{"delta": {"content": tail}}]}).encode() + b"\n"
+            yield b'data: {"usage":{"prompt_tokens":100}}\n'
+            yield b'data: [DONE]\n'
+
+        @contextmanager
+        def blocked(*args, **kwargs):
+            yield chunks()
+
+        self.requests.side_effect = blocked
+        self.send("Show **sample**")
+        doc = panel.transcript.document()
+        self.wait(lambda: not doc.find("Alder").isNull())
+        self.assertIsNotNone(doc.find("Alder").currentTable())
+        self.assertGreater(doc.find("Coal").charFormat().fontWeight(), 500)
+        self.assertNotIn("hidden", doc.toPlainText())
+        self.assertNotIn("private", doc.toPlainText())
+        self.assertEqual(panel.history, [])
+        self.assertFalse(self.requests.call_args.args[2]["chat_template_kwargs"]["enable_thinking"])
+        finish.set()
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertEqual(doc.toPlainText().count("Alder"), 1)
+        self.assertEqual(doc.toPlainText().count("Audit"), 1)
+        self.assertIn("Show **sample**", doc.toPlainText())
+        self.assertEqual(doc.find("Guide").charFormat().anchorHref(), "https://example.com")
+        self.assertEqual(panel.history[-1]["content"], markdown + tail)
 
     def test_markdown_table_and_no_html(self):
         panel = self.panel

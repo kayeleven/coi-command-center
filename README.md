@@ -4,7 +4,7 @@ COI Command Center is a Windows companion for Captain of Industry. See [Design d
 
 ## Local assistant (optional)
 
-Open **Assistant** in the Windows dashboard before or after loading a capture. Set up the [local model and server](docs/inference-trial.md) first. The first message loads the model. Press Enter to send or Shift+Enter for a new line. Replies stream as plain text and render as Markdown when complete. User messages remain literal. The viewer disables raw HTML and external resource loading.
+Open **Assistant** in the Windows dashboard before or after loading a capture. Set up the [local model and server](docs/inference-trial.md) first. The first message loads the model. Press Enter to send or Shift+Enter for a new line. Replies render as Markdown while streaming. Formatting may change as a table or code block fills in. Chat requests direct answers with thinking disabled in the Gemma template. The standalone trial keeps its separate reasoning budget. User messages remain literal. The viewer disables raw HTML and external resource loading.
 
 **The assistant sees only this conversation.** It has no access to game telemetry, screenshots or tools yet. Switching saves leaves the same conversation open. Use **New chat** to clear it. Closing Command Center ends the session.
 

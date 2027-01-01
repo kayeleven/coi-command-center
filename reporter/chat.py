@@ -10,7 +10,10 @@ You can only see this conversation. You have no game data, screenshots or tools.
 Use player observations and respect deliberate choices. Distinguish plans, construction
 and operation. Separate evidence, calculations and hypotheses. Island inventory does
 not establish delivery. Challenge assumptions when justified and ask targeted questions
-only when missing information matters. Stay concise and preserve the player's agency."""
+only when missing information matters. Stay concise and preserve the player's agency.
+Return only your finished answer. Omit drafting notes, internal checks and reasoning traces.
+The chat renders Markdown directly. Use normal Markdown with blank lines between blocks.
+Only use code fences for actual code or when the player explicitly requests raw source."""
 
 
 class LocalModel:
@@ -47,6 +50,7 @@ class LocalModel:
     def _stream(self, messages):
         try:
             payload = dict(messages=[{"role": "system", "content": SYSTEM}, *messages],
+                           chat_template_kwargs={"enable_thinking": False},
                            stream=True, stream_options={"include_usage": True}, max_tokens=2048)
             if self.stop.is_set():
                 return

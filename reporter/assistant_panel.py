@@ -41,6 +41,11 @@ class Assistant(QWidget):
         self.poll = QTimer(self)
         self.poll.setInterval(35)
         self.poll.timeout.connect(self.drain)
+        self.preview = QTimer(self)
+        self.preview.setSingleShot(True)
+        self.preview.setInterval(120)
+        self.preview.timeout.connect(self.render_preview)
+        self.partial = []
         self.idle = QTimer(self)
         self.idle.setSingleShot(True)
         self.idle.timeout.connect(self.unload)
@@ -81,6 +86,7 @@ class Assistant(QWidget):
         layout.addWidget(scope)
         self.transcript = Transcript()
         self.transcript.setReadOnly(True)
+        self.transcript.setUndoRedoEnabled(False)
         self.transcript.setAccessibleName("Conversation")
         self.transcript.setPlaceholderText("Describe a change on your island or discuss a design decision.")
         layout.addWidget(self.transcript, 1)
@@ -173,14 +179,23 @@ class Assistant(QWidget):
         if follow:
             bar.setValue(bar.maximum())
 
+    def render_preview(self):
+        if self.partial:
+            self.format_answer("".join(self.partial))
+
     def format_answer(self, markdown):
-        # Keep streaming literal until the last fence or table row has arrived.
+        # Reparse only the current answer as delimiters and table rows arrive.
         bar = self.transcript.verticalScrollBar()
         follow = bar.value() == bar.maximum()
         cursor = QTextCursor(self.transcript.document())
         cursor.setPosition(self.answer_start)
         cursor.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
+        cursor.beginEditBlock()
+        cursor.removeSelectedText()
+        cursor.setBlockFormat(QTextBlockFormat())
+        cursor.setCharFormat(QTextCharFormat())
         cursor.insertMarkdown(markdown, QTextDocument.MarkdownDialectGitHub | QTextDocument.MarkdownNoHTML)
+        cursor.endEditBlock()
         if follow:
             bar.setValue(bar.maximum())
 
@@ -206,11 +221,15 @@ class Assistant(QWidget):
                 self.ask()
             elif event == "text":
                 self.status.setText("Responding…")
-                self.append(value)
+                self.partial.append(value)
+                if not self.preview.isActive():
+                    self.preview.start()
             elif event in ("done", "retry"):
                 if event == "retry":
                     self.failed(value)
                 else:
+                    self.preview.stop()
+                    self.partial.clear()
                     self.format_answer(value)
                     self.history.extend([{"role": "user", "content": self.pending},
                                          {"role": "assistant", "content": value}])
@@ -224,6 +243,9 @@ class Assistant(QWidget):
 
     def failed(self, message):
         if self.pending is not None:
+            self.preview.stop()
+            self.render_preview()
+            self.partial.clear()
             self.append("\n[Incomplete turn • excluded from conversation history]")
             self.prompt.setPlainText(self.pending)
             self.pending = None
@@ -240,6 +262,7 @@ class Assistant(QWidget):
             self.controls()
 
     def shutdown(self):
+        self.preview.stop()
         self.idle.stop()
         self.poll.stop()
         if self.model:
