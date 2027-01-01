@@ -1,5 +1,7 @@
 """Standalone local inference measurements. No game connection or saved prompts."""
 import argparse
+from dataclasses import dataclass
+from typing import Optional
 from contextlib import contextmanager
 import http.client
 import json
@@ -100,7 +102,26 @@ def server(exe, model, projector, context, device=None):
                 process.wait()
 
 
+@dataclass
+class StreamResult:
+    first: Optional[float]
+    visible: Optional[float]
+    used: Optional[int]
+    cached: Optional[int]
+    answer: str
+    truncated: bool
+
+
+def cache_report(used, cached):
+    if type(cached) is not int or not 0 <= cached <= used:
+        return "Cache reuse unknown"
+    ratio = f"{cached / used:.1%}" if used else "n/a"
+    return f"Cached {cached:,} ({ratio}) | Newly processed {used-cached:,}"
+
+
 def read_stream(response):
+    truncated = False
+    timings = {}
     first = visible = usage = None
     answer = []
     for line in response:
@@ -113,7 +134,9 @@ def read_stream(response):
         if "error" in event:
             raise RuntimeError(str(event["error"]))
         usage = event.get("usage") or usage
+        timings.update(event.get("timings") or {})
         for choice in event.get("choices", []):
+            truncated |= choice.get("finish_reason") == "length"
             delta = choice.get("delta", {})
             content = delta.get("content") or ""
             if first is None and (content or delta.get("reasoning_content") or delta.get("reasoning")):
@@ -123,9 +146,18 @@ def read_stream(response):
             answer.append(content)
     else:
         raise RuntimeError("Incomplete stream. Missing [DONE].")
-    if visible is None or not usage or "prompt_tokens" not in usage:
+    usage = usage or {}
+    used = usage.get("prompt_tokens")
+    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    if cached is None:
+        cached = timings.get("cache_n")
+    if not truncated and (visible is None or used is None):
         raise RuntimeError("Missing visible answer or prompt usage. Check reasoning budget and server build.")
-    return first, visible, usage["prompt_tokens"], "".join(answer).strip()
+    return StreamResult(first, visible, used, cached, "".join(answer).strip(), truncated)
+
+
+def elapsed(timestamp, origin):
+    return "unavailable" if timestamp is None else f"{timestamp-origin:.2f}s"
 
 
 def trial(port, start, ready):
@@ -138,13 +170,19 @@ def trial(port, start, ready):
                        tools=TOOLS, tool_choice="none", max_tokens=RESERVE, temperature=0)
         sent = time.perf_counter()
         with request(port, "/v1/chat/completions", payload) as response:
-            first, visible, used, answer = read_stream(response)
-        print(f"{label} TTFT {first-sent:.2f}s | Visible answer starts {visible-sent:.2f}s")
+            result = read_stream(response)
+        print(f"{label} TTFT {elapsed(result.first, sent)} | "
+              f"Visible answer starts {elapsed(result.visible, sent)}")
         if label == "Initial":
-            print(f"Launch to first output {first-start:.2f}s")
-        print(f"Prompt {used:,} | Reply reserve {RESERVE:,} | Remaining {capacity-used-RESERVE:,} tokens")
-        print(answer, flush=True)
-        messages.extend([{"role": "assistant", "content": answer},
+            print(f"Launch to first output {elapsed(result.first, start)}")
+        used = result.used
+        if used is not None:
+            print(f"Prompt {used:,} | Reply reserve {RESERVE:,} | Remaining {capacity-used-RESERVE:,} tokens")
+            print(cache_report(used, result.cached))
+        if result.truncated:
+            raise RuntimeError(f"{label} answer truncated at token limit. Trial incomplete.")
+        print(result.answer, flush=True)
+        messages.extend([{"role": "assistant", "content": result.answer},
                          {"role": "user", "content": "What did I say about commissioning?"}])
 
 
