@@ -131,6 +131,32 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(w.report.tick, 123)
         self.assertTrue(w.error.isHidden())
 
+    def test_live_refresh_preserves_vertical_position(self):
+        w = self.window
+        w.resize(1050, 420)
+        self.capture_live(snapshot())
+        w.reading.setText("0")
+        self.app.processEvents()
+        bar = w.scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 100)
+        bar.setValue(95)
+        self.capture_live(snapshot())
+        self.assertEqual(bar.value(), 95)
+        self.assertEqual(w.report.reserve, 0)
+
+        advanced = snapshot()
+        advanced["game"]["tick"] += 1
+        self.capture_live(advanced)
+        self.assertEqual(bar.value(), 95)
+        self.assertIsNone(w.report.reserve)
+
+        w.reading.setText("0")
+        self.app.processEvents()
+        bar.setValue(bar.maximum())
+        before = bar.value()
+        self.capture_live(advanced)
+        self.assertEqual(bar.value(), before)
+
     def test_live_failure_preserves_view_and_allows_retry(self):
         w = self.window
         self.capture_live(snapshot())

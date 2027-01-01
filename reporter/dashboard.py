@@ -282,7 +282,9 @@ class Dashboard(QWidget):
         source = "LIVE" if live else f"ARCHIVE    •    {filename}"
         if live and isinstance(game.get("isPaused"), bool):
             source += "    •    Paused at capture" if game["isPaused"] else "    •    Running at capture"
-        keep = live and self.captured_at is not None and same_capture(self.data["game"], game)
+        refreshing = live and self.captured_at is not None
+        position = self.scroll.verticalScrollBar().value() if refreshing else 0
+        keep = refreshing and same_capture(self.data["game"], game)
         previous = self.reading.text() if keep else ""
         report = analyze(data)
         replacement = self.build_page(source, report, live)
@@ -294,12 +296,14 @@ class Dashboard(QWidget):
         if live:
             self.update_age()
             self.clock.start(1000)
-        self.set_page(page)
-        self.copy.show()
         if previous:
             self.reading.setText(previous)
         else:
             self.refresh()
+        # Populate the notes before Qt measures the replacement page and its scroll range.
+        self.set_page(page)
+        self.copy.show()
+        self.scroll.verticalScrollBar().setValue(position)
 
     def build_page(self, source, report, live):
         page = QWidget()
