@@ -135,7 +135,7 @@ class Island(QWidget):
                 border:1px solid #344049; border-radius:6px; selection-background-color:#28534f;
                 selection-color:white; padding:5px;}
             QHeaderView::section {background:#253039; color:#c5d4dc; padding:7px; border:none;}
-            QTableWidget:focus {border-color:#62cbbb;}
+            QTableWidget:focus {border-color:#516872;}
             QScrollBar:vertical { background:#11191e; width:10px; border-radius:5px; }
             QScrollBar::handle:vertical { background:#566874; min-height:26px; border-radius:5px; }
             QScrollBar::handle:vertical:hover { background:#8096a3; }
@@ -174,8 +174,8 @@ class Island(QWidget):
         self.search.setAccessibleName("Find a resource")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(240)
-        toolbar.addWidget(self.search, 1)
         toolbar.addWidget(self.count)
+        toolbar.addWidget(self.search, 1)
         body = QGridLayout()
         body.setColumnStretch(0, 3)
         body.setColumnStretch(1, 2)

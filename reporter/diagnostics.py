@@ -166,7 +166,7 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
     systems = defaultdict(list)
     seen = set()
 
-    quantity, duration, flows = (("total", "months", "Made/Used") if findings_only
+    quantity, duration, flows = (("total", "months", "made/used") if findings_only
                                  else ("qty", "mo", "made/use"))
 
     def add(priority, message):

@@ -339,7 +339,6 @@ class Dashboard(QWidget):
         column = QVBoxLayout(page)
         column.setContentsMargins(0, 16, 0, 4)
         column.setSpacing(14)
-        column.addWidget(label("Maintenance", "title"))
         metadata = QHBoxLayout()
         metadata.addWidget(label(heading, "live" if live else "amber", True), 1)
         age = label("", "muted") if live else None
@@ -360,7 +359,9 @@ class Dashboard(QWidget):
         clear = QPushButton("Reset")
         clear.setObjectName("reset")
         prompt.addWidget(clear)
-        reserve.addLayout(prompt)
+        entry = QVBoxLayout()
+        entry.setSpacing(5)
+        entry.addLayout(prompt)
         controls = QHBoxLayout()
         reading = ReserveField()
         reading.stepped.connect(self.adjust_reserve)
@@ -377,7 +378,8 @@ class Dashboard(QWidget):
         controls.addWidget(minus)
         controls.addWidget(reading, 1)
         controls.addWidget(plus)
-        reserve.addLayout(controls)
+        entry.addLayout(controls)
+        reserve.addLayout(entry)
         reserve.addWidget(label("Optional reading at capture. Leave blank if unknown.", "muted", True))
         reserve.addStretch()
         supply_frame, supply = card()
@@ -410,6 +412,9 @@ class Dashboard(QWidget):
             for i, number in enumerate([item.stored, item.total, item.produced,
                                         item.consumed, item.maintenance], 2):
                 grid.addWidget(label(show(number), "value"), row * 2 + 1, i, Qt.AlignRight)
+        divider = QFrame()
+        divider.setObjectName("rule")
+        supply.addWidget(divider)
         history = QGridLayout()
         history.setColumnStretch(0, 1)
         history.setHorizontalSpacing(24)

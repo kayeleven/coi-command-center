@@ -123,7 +123,9 @@ class DashboardTests(unittest.TestCase):
         for width in (w.width(), w.minimumWidth()):
             w.resize(width, w.height())
             self.app.processEvents()
-            self.assertEqual(island.search.x(), island.products.x())
+            self.assertEqual(island.count.x(), island.products.x())
+            self.assertLess(island.count.geometry().right(), island.search.x())
+            self.assertEqual(island.search.geometry().right(), island.products.geometry().right())
             self.assertLess(island.search.geometry().right(), island.history.x())
             self.assertEqual(island.title.x(), island.history.x())
             self.assertLess(w.live.x(), w.open_button.x())
