@@ -89,10 +89,10 @@ ACCESS = "Depot access and delivery to maintenance buildings are unknown."
 LIMIT = "This evidence cannot identify a failed building or route."
 
 
-def render(report):
+def render(report, *, live=False):
     reading = "unknown" if report.reserve is None else f"{report.reserve:g}% (player observation)"
     lines = [
-        f"Maintenance | game date {report.date} | tick {report.tick}",
+        f"Maintenance | game date {report.date}" + (" | live capture" if live else f" | tick {report.tick}"),
         f"Reserve at capture: {reading}",
         f"Inventory at capture (stats) | Last complete month: {report.period} (monthly history)",
     ]

@@ -1,11 +1,14 @@
-"""Native offline Command Center. Launch with Command Center.cmd."""
+"""Native Command Center. Launch with Command Center.cmd."""
 import math
 import sys
 import zipfile
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from threading import Thread
+from time import monotonic_ns
 
 from PySide6.QtCore import Qt, QRectF, QRegularExpression, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QFont, QRegularExpressionValidator
+from PySide6.QtGui import QColor, QPainter, QPen, QFont, QRegularExpressionValidator, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QLineEdit, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -23,6 +26,7 @@ QLabel#title { font-size:30px; font-weight:700; }
 QLabel#amber { color:#ffbb54; font-size:13px; font-weight:700; }
 QLabel#muted { color:#aebdc8; font-size:14px; }
 QLabel#value { font: 16px "Consolas"; }
+QLabel#live { color:#62cbbb; font-size:13px; font-weight:700; }
 QLabel#error { color:#ffad97; }
 QPushButton, QLineEdit { background:#253039; border:1px solid #43515c;
     border-radius:6px; padding:8px 14px; font-weight:600; }
@@ -110,6 +114,19 @@ class ReserveDial(QWidget):
         painter.end()
 
 
+def collect_live(results):
+    """Keep the worker independent of Qt, including when the window closes."""
+    try:
+        results.put((capture(), monotonic_ns(), None))
+    except Exception as exc:
+        results.put((None, None, str(exc) or type(exc).__name__))
+
+
+def same_capture(previous, current):
+    return all(current.get(key) is not None and previous.get(key) == current[key]
+               for key in ("gameId", "sessionId", "date", "tick"))
+
+
 class Dashboard(QWidget):
     def __init__(self):
         super().__init__()
@@ -120,10 +137,18 @@ class Dashboard(QWidget):
         self.setAcceptDrops(True)
         self.data = None
         self.report = None
+        self.captured_at = None
+        self.results = SimpleQueue()
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.finish_live)
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.update_age)
+        self.discard_pending = False
+        self.live_queued = False
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 18, 24, 18)
         header = QHBoxLayout()
-        header.addWidget(label("///   COI", "amber"))
+        header.addWidget(label("COI", "amber"))
         header.addWidget(label("Command Center", "brand"))
         header.addStretch()
         self.copy = QPushButton("Copy report")
@@ -135,6 +160,12 @@ class Dashboard(QWidget):
         self.open_button.setShortcut("Ctrl+O")
         self.open_button.clicked.connect(self.choose)
         header.addWidget(self.open_button)
+        self.live = QPushButton("Capture live")
+        self.refresh_key = QShortcut("F5", self)
+        self.refresh_key.activated.connect(self.request_live)
+        self.live.setToolTip("Read the running game once (F5)")
+        self.live.clicked.connect(self.request_live)
+        header.addWidget(self.live)
         root.addLayout(header)
         self.error = label("", "error", True)
         self.error.hide()
@@ -154,10 +185,10 @@ class Dashboard(QWidget):
         drop.setContentsMargins(24, 58, 24, 58)
         column.addWidget(frame)
         for text, role in [
-            ("ARCHIVE   /   OFFLINE", "amber"),
+            ("LIVE   •   ARCHIVE", "amber"),
             ("Investigate maintenance", "title"),
-            ("Drop an Island Reports ZIP here or select Open snapshot.", ""),
-            ("Review inventory, monthly use and reserve observations without starting the game.", "muted"),
+            ("Drop an Island Reports ZIP here or choose Capture live (F5).", ""),
+            ("For live capture, run web_api_start in the game console.", "muted"),
         ]:
             line = label(text, role)
             line.setAlignment(Qt.AlignCenter)
@@ -169,9 +200,10 @@ class Dashboard(QWidget):
         self.scroll.setWidget(page)
         page.ensurePolished()
         # Leave room for the vertical scrollbar even when the window is short.
-        margins = self.layout().contentsMargins()
-        self.setMinimumWidth(page.minimumSizeHint().width() + margins.left() + margins.right()
-                             + self.scroll.verticalScrollBar().sizeHint().width())
+        # Constrain the page only. Qt sizes the window for the wider of page and header.
+        self.scroll.setMinimumWidth(page.minimumSizeHint().width()
+                                    + self.scroll.verticalScrollBar().sizeHint().width())
+        self.layout().activate()
 
     def choose(self):
         name, _ = QFileDialog.getOpenFileName(self, "Open snapshot", "", "Island Reports (*.zip)")
@@ -187,33 +219,104 @@ class Dashboard(QWidget):
         self.load(Path(event.mimeData().urls()[0].toLocalFile()))
         event.acceptProposedAction()
 
-    def load(self, path):
-        # Build a replacement before changing the visible capture or its observation.
-        try:
-            data = capture(path)
-            report = analyze(data)
-            replacement = self.build_page(path.name, report)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile) as exc:
-            suffix = " Previous snapshot still displayed." if self.data is not None else ""
-            self.error.setText(f"Could not open {path.name}: {exc}.{suffix} Choose another snapshot.")
-            self.error.show()
+    def request_live(self):
+        if self.poll.isActive():
+            if self.discard_pending:
+                self.live_queued = True
+                self.live.setEnabled(False)
+                self.live.setText("Queued…")
             return
+        self.live.setEnabled(False)
+        self.live.setText("Capturing…")
+        self.discard_pending = False
+        Thread(target=collect_live, args=(self.results,), daemon=True).start()
+        self.poll.start(50)
+
+    def finish_live(self):
+        try:
+            data, captured_at, error = self.results.get_nowait()
+        except Empty:
+            return
+        self.poll.stop()
+        if self.live_queued:
+            self.live_queued = False
+            self.request_live()
+            return
+        self.live.setEnabled(True)
+        if not self.discard_pending:
+            if error is None:
+                try:
+                    self.display_capture(data, captured_at=captured_at)
+                except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
+                    error = str(exc)
+            if error is not None:
+                self.show_failure(f"Live capture failed: {error}. Check web_api_start in the game "
+                                  "console, pause the game and retry with F5.")
+        self.live.setText("Refresh live" if self.captured_at is not None else "Capture live")
+
+    def update_age(self):
+        seconds = max(0, (monotonic_ns() - self.captured_at) // 1_000_000_000)
+        age = f"{seconds}s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
+        self.age.setText(f"Captured {age} ago")
+
+    def show_failure(self, message):
+        if self.data is not None:
+            message += " Previous snapshot still displayed."
+        self.error.setText(message)
+        self.error.show()
+
+    def load(self, path):
+        # Selecting an archive supersedes any pending request, even if the ZIP fails.
+        self.discard_pending = True
+        self.live_queued = False
+        try:
+            self.display_capture(capture(path), filename=path.name)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile) as exc:
+            self.show_failure(f"Could not open {path.name}: {exc}. Choose another snapshot.")
+        self.live.setEnabled(True)
+        self.live.setText("Capture live" if self.captured_at is None else "Refresh live")
+
+    def display_capture(self, data, filename=None, captured_at=None):
+        game = data["game"]
+        live = captured_at is not None
+        source = "LIVE" if live else f"ARCHIVE    •    {filename}"
+        if live and isinstance(game.get("isPaused"), bool):
+            source += "    •    Paused at capture" if game["isPaused"] else "    •    Running at capture"
+        keep = live and self.captured_at is not None and same_capture(self.data["game"], game)
+        previous = self.reading.text() if keep else ""
+        report = analyze(data)
+        replacement = self.build_page(source, report, live)
+        self.clock.stop()
         self.error.hide()
-        page, self.reading, self.dial, self.notes, self.minus, self.plus = replacement
+        page, self.reading, self.dial, self.notes, self.minus, self.plus, self.age = replacement
         self.data = data
+        self.captured_at = captured_at
+        if live:
+            self.update_age()
+            self.clock.start(1000)
         self.set_page(page)
         self.copy.show()
-        self.refresh()
+        if previous:
+            self.reading.setText(previous)
+        else:
+            self.refresh()
 
-    def build_page(self, filename, report):
+    def build_page(self, source, report, live):
         page = QWidget()
         page.setObjectName("page")
         column = QVBoxLayout(page)
         column.setContentsMargins(0, 16, 0, 4)
         column.setSpacing(14)
         column.addWidget(label("Maintenance", "title"))
-        column.addWidget(label(f"ARCHIVE    /    {filename}      •      Game date  {report.date}"
-                               f"      •      Tick  {report.tick:,}", "amber", True))
+        metadata = QHBoxLayout()
+        heading = f"{source}    •    Game date  {report.date}"
+        if not live:
+            heading += f"    •    Tick  {report.tick:,}"
+        metadata.addWidget(label(heading, "live" if live else "amber", True), 1)
+        age = label("", "muted") if live else None
+        if live:
+            metadata.addWidget(age)
+        column.addLayout(metadata)
         body = QHBoxLayout()
         body.setSpacing(16)
         column.addLayout(body)
@@ -257,8 +360,8 @@ class Dashboard(QWidget):
         grid.setColumnStretch(1, 1)
         supply.addLayout(grid)
         grid.addWidget(label("At capture", "muted"), 0, 1, 1, 3, Qt.AlignRight)
-        grid.addWidget(label(f"Complete month   /   {report.period}", "muted"), 0, 4, 1, 3, Qt.AlignRight)
-        for i, name in enumerate(["Material", "Stored share", "Total", "Stored", "Made", "Used", "Maint."]):
+        grid.addWidget(label(f"Complete month   •   {report.period}", "muted"), 0, 4, 1, 3, Qt.AlignRight)
+        for i, name in enumerate(["Material", "Stored share", "Stored", "Total", "Made", "Used", "Maint."]):
             grid.addWidget(label(name, "muted"), 1, i, Qt.AlignRight if i > 1 else Qt.AlignLeft)
         for row, item in enumerate((*report.inputs, report.copper), 1):
             rule = QFrame()
@@ -275,7 +378,7 @@ class Dashboard(QWidget):
             else:
                 share = label("—", "muted")
             grid.addWidget(share, row * 2 + 1, 1)
-            for i, number in enumerate([item.total, item.stored, item.produced,
+            for i, number in enumerate([item.stored, item.total, item.produced,
                                         item.consumed, item.maintenance], 2):
                 grid.addWidget(label(show(number), "value"), row * 2 + 1, i, Qt.AlignRight)
         supply.addStretch()
@@ -288,7 +391,7 @@ class Dashboard(QWidget):
         checks.addWidget(notes)
         checks.addWidget(label(LIMIT, "muted", True))
         column.addStretch()
-        return page, reading, dial, notes, minus, plus
+        return page, reading, dial, notes, minus, plus, age
 
     def step_button(self, symbol, description, delta):
         button = QPushButton(symbol)
@@ -344,7 +447,7 @@ class Dashboard(QWidget):
         self.notes.setText("\n".join(f"•   {line}" for line in self.report.guidance) or "No additional checks suggested for this reading.")
 
     def copy_report(self):
-        QApplication.clipboard().setText(render(self.report))
+        QApplication.clipboard().setText(render(self.report, live=self.captured_at is not None))
 
 
 if __name__ == "__main__":
