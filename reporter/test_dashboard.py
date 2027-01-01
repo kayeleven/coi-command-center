@@ -31,7 +31,7 @@ def snapshot(legacy=False):
         d["stats"]["products"][key] = dict(quantity=quantity, stored=stored)
         flows = dict(produced=[made, 99], consumed=[used, 99])
         if not legacy:
-            flows["consumedByMaintenance"] = [maintenance, 99]
+            flows["consumedByMaintenance"] = [12, 6, maintenance, 99]
         d["history_monthly"]["products"][key] = flows
     return d
 
@@ -71,11 +71,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Refresh", w.live.text())
         self.assertTrue(any("Paused at capture" in x.text() for x in w.findChildren(QLabel)))
         header = next(x.text() for x in w.findChildren(QLabel) if "Paused at capture" in x.text())
-        self.assertIn("Game date  3-4-1", header)
+        self.assertIn("Game date  Apr 1, Year 3", header)
         self.assertNotIn("Tick", header)
         self.assertNotIn("/", header)
         w.copy.click()
-        self.assertIn("game date 3-4-1", self.app.clipboard().text())
+        self.assertIn("game date Apr 1, Year 3", self.app.clipboard().text())
         self.assertNotIn("tick", self.app.clipboard().text())
         with patch("dashboard.monotonic_ns", return_value=w.captured_at + 59_999_999_999):
             w.update_age()
@@ -131,6 +131,32 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(w.report.tick, 123)
         self.assertTrue(w.error.isHidden())
 
+    def test_live_refresh_preserves_vertical_position(self):
+        w = self.window
+        w.resize(1050, 420)
+        self.capture_live(snapshot())
+        w.reading.setText("0")
+        self.app.processEvents()
+        bar = w.scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 100)
+        bar.setValue(95)
+        self.capture_live(snapshot())
+        self.assertEqual(bar.value(), 95)
+        self.assertEqual(w.report.reserve, 0)
+
+        advanced = snapshot()
+        advanced["game"]["tick"] += 1
+        self.capture_live(advanced)
+        self.assertEqual(bar.value(), 95)
+        self.assertIsNone(w.report.reserve)
+
+        w.reading.setText("0")
+        self.app.processEvents()
+        bar.setValue(bar.maximum())
+        before = bar.value()
+        self.capture_live(advanced)
+        self.assertEqual(bar.value(), before)
+
     def test_live_failure_preserves_view_and_allows_retry(self):
         w = self.window
         self.capture_live(snapshot())
@@ -182,7 +208,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(w.report.copper.consumed, 26)
         self.assertEqual(w.report.inputs[0].stored, 46)
         labels = " ".join(x.text() for x in w.findChildren(QLabel))
-        for text in ("ARCHIVE", "Foundry Bay.zip", "3-4-1", "Tick  10", "3-03", "184"):
+        for text in ("ARCHIVE", "Foundry Bay.zip", "Apr 1, Year 3", "Tick  10", "Mar Y3", "184"):
             self.assertIn(text, labels)
 
     def test_type_and_reset(self):
@@ -263,6 +289,20 @@ class DashboardTests(unittest.TestCase):
                 if path is None or not line.wordWrap():
                     self.assertGreaterEqual(line.width(), line.sizeHint().width(), line.text())
                     self.assertGreaterEqual(line.height(), line.sizeHint().height(), line.text())
+
+    def test_maintenance_history_matches_copy(self):
+        w = self.window
+        current = snapshot()
+        current["history_monthly"]["products"]["Product_Electronics"]["consumedByMaintenance"] = (
+            [3] * 6 + [0, 0, 0, 99])
+        self.capture_live(current)
+        self.assertIn("3 completed months", w.notes.text())
+        labels = [x.text() for x in w.findChildren(QLabel)]
+        for month in ("Jan Y3", "Feb Y3", "Mar Y3"):
+            self.assertIn(month, labels)
+        w.copy.click()
+        self.assertIn("Electronics | 0 | 0 | 0", self.app.clipboard().text())
+        self.assertIn("Mechanical parts | 12 | 6 | 0", self.app.clipboard().text())
 
     def test_switch_to_legacy(self):
         w = self.window

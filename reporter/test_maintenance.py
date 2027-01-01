@@ -33,7 +33,7 @@ class MaintenanceTests(unittest.TestCase):
             self.history[key] = dict(consumedByMaintenance=[0, 8])
         report = investigate(self.data, 0)
         self.assertIn("0% (player observation)", report)
-        self.assertIn("26-7-10", report)
+        self.assertIn("Jul 10, Year 26", report)
         self.assertEqual(report.count("120 island total, 1 stored | 0 used"), 2)
         self.assertIn("Depot access and delivery to maintenance buildings are unknown", report)
         self.assertNotIn("available now", report)
@@ -51,11 +51,87 @@ class MaintenanceTests(unittest.TestCase):
         self.history["Product_MechanicalParts"] = dict(consumedByMaintenance=[3, 0])
         for reserve in (0, 100):
             report = investigate(self.data, reserve)
-            self.assertIn("No maintenance use in 26-06: Electronics. One idle month", report)
+            self.assertIn("No maintenance use in Jun Y26: Electronics.", report)
             self.assertIn("intermittent demand", report)
         report = investigate(self.data, 100)
         self.assertIn("full reserve", report)
         self.assertNotIn("Check demand and deliveries", report)
+
+    def test_missing_history_and_one_measured_zero(self):
+        self.assertNotIn("No maintenance use", investigate(self.data))
+        self.history["Product_Electronics"] = dict(consumedByMaintenance=[0, 77])
+        report = investigate(self.data)
+        self.assertIn("No maintenance use in Jun Y26: Electronics.", report)
+        self.assertIn("Mechanical parts | unknown | unknown | unknown", report)
+        self.assertIn("Electronics | unknown | unknown | 0", report)
+
+    def test_first_game_months(self):
+        self.data["game"]["date"] = "1-1-1"
+        report = investigate(self.data)
+        self.assertIn("Last complete month: —", report)
+        self.assertIn("Electronics | — | — | —", report)
+        self.data["game"]["date"] = "1-2-30"
+        report = investigate(self.data)
+        self.assertIn("Feb 30, Year 1", report)
+        self.assertIn("completed month | — | — | Jan Y1", report)
+        self.assertIn("Electronics | — | — | unknown", report)
+        self.assertEqual(self.data["game"]["date"], "1-2-30")
+
+    def test_closed_history_crosses_year(self):
+        self.data["game"]["date"] = "26-2-1"
+        self.history["Product_Electronics"] = dict(consumedByMaintenance=[1, 0, 8, 99])
+        report = investigate(self.data)
+        self.assertIn("Nov Y25 | Dec Y25 | Jan Y26", report)
+        self.assertIn("Electronics | 1 | 0 | 8", report)
+
+    def test_gap_threshold_and_reserve_context(self):
+        key = "Product_Electronics"
+        self.history[key] = dict(consumedByMaintenance=[4] * 6 + [0, 0, 0, 15])
+        for reserve, advice in [(0, "Reserve depleted"), (None, "Check the maintenance reserve"),
+                                (100, "full reserve"), (42, "Check maintenance demand")]:
+            report = investigate(self.data, reserve)
+            self.assertIn("Established interruption | Maintenance use of Electronics absent for at least 3 completed months", report)
+            self.assertIn(advice, report)
+        self.assertNotIn("Check demand and deliveries", investigate(self.data, 100))
+
+    def test_alert_and_report_agree(self):
+        from diagnostics import Processes, diagnostics
+        for closed, expected in [
+            ([1] * 6 + [0] * n, "Established interruption") for n in (3, 6, 7, 12)
+        ] + [
+            ([1] * 5 + [0] * 3, "Possible interruption"),
+            ([1] * 3 + [0] * 3, "Possible interruption"),
+            ([1] * 6 + [0, None, 0], None),
+            ([1] * 6 + [0, 0], None),
+            ([0] * 12, "Limited history"),
+            ([1] * 6 + [0] * 10 + [1, 1] + [0] * 3, "Limited history"),
+            ([1] + [0] * 10 + [1] + [0] * 3, "Intermittent demand"),
+        ]:
+            with self.subTest(closed=closed):
+                d = data()
+                series = closed + [5]
+                d["stats"]["products"]["i"]["consumedByMaintenance"] = [0, 0, 0, 1, 1]
+                d["history_monthly"]["products"]["i"]["consumedByMaintenance"] = series
+                alerts = diagnostics(list(coi.metrics(d)), Processes(d), full=True)
+                self.history["Product_Electronics"] = dict(consumedByMaintenance=series)
+                report = investigate(self.data, 0)
+                if expected:
+                    self.assertIn(expected + " | Maintenance use of Iron", " ".join(alerts))
+                    self.assertIn(expected + " | Maintenance use of Electronics", report)
+                    self.assertIn("Reserve depleted", report)
+                else:
+                    self.assertNotIn("Maintenance use of Iron absent", " ".join(alerts))
+                    self.assertNotIn("Maintenance use of Electronics absent", report)
+
+    def test_baseline_counts_and_partial_data(self):
+        for prior, detail in [([2]*6, "6 of 6 known prior months"),
+                              ([2]*6 + [0, None, 2], "7 of 8 known prior months showed use (1 missing)"),
+                              ([], "No prior usage data available")]:
+            self.history["Product_Electronics"] = dict(consumedByMaintenance=prior + [0]*12 + [3])
+            report = investigate(self.data, 0)
+            self.assertIn("at least 12 completed months", report)
+            self.assertIn(detail, report)
+            self.assertNotIn("intermittent demand", report)
 
     def test_copper_context(self):
         self.history["Product_Copper"] = dict(produced=[0, 9], consumed=[3, 0])
@@ -77,7 +153,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_year_boundary(self):
         self.data["game"]["date"] = "26-1-1"
-        self.assertIn("Last complete month: 25-12", investigate(self.data))
+        self.assertIn("Last complete month: Dec Y25", investigate(self.data))
 
     def test_damaged_member_cli(self):
         with tempfile.TemporaryDirectory() as folder:
