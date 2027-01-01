@@ -9,6 +9,20 @@ from coi import capture
 from diagnostics import ServiceUse, service_use
 
 
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def game_dates(raw):
+    # COI uses 30-day months, including February.
+    year, month, day = map(int, raw.split("-"))
+    if not 1 <= month <= 12 or not 1 <= day <= 30 or year < 1:
+        raise ValueError("Invalid game date")
+    current = 12 * year + month - 1
+    months = tuple(f"{MONTHS[index % 12]} Y{index // 12}" if index >= 12 else "—"
+                   for index in range(current - 3, current))
+    return f"{MONTHS[month - 1]} {day}, Year {year}", months
+
+
 @dataclass(frozen=True)
 class Material:
     name: str
@@ -32,6 +46,10 @@ class Report:
     inputs: tuple[Material, ...]
     copper: Material
     guidance: tuple[str, ...]
+
+    def history_values(self, item):
+        return tuple(show(value) if month != "—" else "—"
+                     for month, value in zip(self.months, item.usage.recent))
 
     @property
     def period(self):
@@ -60,9 +78,7 @@ def analyze(data, reserve=None):
                         previous("produced"), previous("consumed"),
                         service_use(monthly.get(product, {}).get("consumedByMaintenance")))
 
-    year, month, _ = map(int, game["date"].split("-"))
-    current = 12 * year + month - 1
-    months = tuple(f"{index // 12}-{index % 12 + 1:02d}" for index in range(current - 3, current))
+    date, months = game_dates(game["date"])
     period = months[-1]
     inputs = (material("Product_Electronics", "Electronics"),
               material("Product_MechanicalParts", "Mechanical parts"))
@@ -101,7 +117,7 @@ def analyze(data, reserve=None):
             lines.append("Copper was consumed without production. Stock remains. Check replenishment if use continues.")
         else:
             lines.append("Copper remains in stock with no recorded use last month.")
-    return Report(game["date"], game["tick"], months, reserve, inputs, copper, tuple(lines))
+    return Report(date, game["tick"], months, reserve, inputs, copper, tuple(lines))
 
 
 ACCESS = "Depot access and delivery to maintenance buildings are unknown."
@@ -123,7 +139,7 @@ def render(report, *, live=False):
                  f"{show(copper.consumed)} consumed")
     lines.append("Maintenance use by completed month | " + " | ".join(report.months))
     for item in report.inputs:
-        lines.append(item.name + " | " + " | ".join(show(n) for n in item.usage.recent))
+        lines.append(item.name + " | " + " | ".join(report.history_values(item)))
     lines.extend((ACCESS, *report.guidance, LIMIT))
     return "\n".join(lines)
 

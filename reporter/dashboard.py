@@ -394,8 +394,8 @@ class Dashboard(QWidget):
             history.addWidget(label(month, "muted"), 0, col, Qt.AlignRight)
         for row, item in enumerate(report.inputs, 1):
             history.addWidget(label(item.name), row, 0)
-            for col, value in enumerate(item.usage.recent, 1):
-                history.addWidget(label(show(value), "value"), row, col, Qt.AlignRight)
+            for col, value in enumerate(report.history_values(item), 1):
+                history.addWidget(label(value, "value"), row, col, Qt.AlignRight)
         supply.addLayout(history)
         supply.addStretch()
         supply.addWidget(label("Maint. shows the portion used for maintenance. " + ACCESS, "muted", True))

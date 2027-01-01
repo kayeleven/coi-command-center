@@ -33,7 +33,7 @@ class MaintenanceTests(unittest.TestCase):
             self.history[key] = dict(consumedByMaintenance=[0, 8])
         report = investigate(self.data, 0)
         self.assertIn("0% (player observation)", report)
-        self.assertIn("26-7-10", report)
+        self.assertIn("Jul 10, Year 26", report)
         self.assertEqual(report.count("120 island total, 1 stored | 0 used"), 2)
         self.assertIn("Depot access and delivery to maintenance buildings are unknown", report)
         self.assertNotIn("available now", report)
@@ -51,7 +51,7 @@ class MaintenanceTests(unittest.TestCase):
         self.history["Product_MechanicalParts"] = dict(consumedByMaintenance=[3, 0])
         for reserve in (0, 100):
             report = investigate(self.data, reserve)
-            self.assertIn("No maintenance use in 26-06: Electronics.", report)
+            self.assertIn("No maintenance use in Jun Y26: Electronics.", report)
             self.assertIn("intermittent demand", report)
         report = investigate(self.data, 100)
         self.assertIn("full reserve", report)
@@ -61,15 +61,27 @@ class MaintenanceTests(unittest.TestCase):
         self.assertNotIn("No maintenance use", investigate(self.data))
         self.history["Product_Electronics"] = dict(consumedByMaintenance=[0, 77])
         report = investigate(self.data)
-        self.assertIn("No maintenance use in 26-06: Electronics.", report)
+        self.assertIn("No maintenance use in Jun Y26: Electronics.", report)
         self.assertIn("Mechanical parts | unknown | unknown | unknown", report)
         self.assertIn("Electronics | unknown | unknown | 0", report)
+
+    def test_first_game_months(self):
+        self.data["game"]["date"] = "1-1-1"
+        report = investigate(self.data)
+        self.assertIn("Last complete month: —", report)
+        self.assertIn("Electronics | — | — | —", report)
+        self.data["game"]["date"] = "1-2-30"
+        report = investigate(self.data)
+        self.assertIn("Feb 30, Year 1", report)
+        self.assertIn("completed month | — | — | Jan Y1", report)
+        self.assertIn("Electronics | — | — | unknown", report)
+        self.assertEqual(self.data["game"]["date"], "1-2-30")
 
     def test_closed_history_crosses_year(self):
         self.data["game"]["date"] = "26-2-1"
         self.history["Product_Electronics"] = dict(consumedByMaintenance=[1, 0, 8, 99])
         report = investigate(self.data)
-        self.assertIn("25-11 | 25-12 | 26-01", report)
+        self.assertIn("Nov Y25 | Dec Y25 | Jan Y26", report)
         self.assertIn("Electronics | 1 | 0 | 8", report)
 
     def test_gap_threshold_and_reserve_context(self):
@@ -120,7 +132,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_year_boundary(self):
         self.data["game"]["date"] = "26-1-1"
-        self.assertIn("Last complete month: 25-12", investigate(self.data))
+        self.assertIn("Last complete month: Dec Y25", investigate(self.data))
 
     def test_damaged_member_cli(self):
         with tempfile.TemporaryDirectory() as folder:

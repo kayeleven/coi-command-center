@@ -71,11 +71,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Refresh", w.live.text())
         self.assertTrue(any("Paused at capture" in x.text() for x in w.findChildren(QLabel)))
         header = next(x.text() for x in w.findChildren(QLabel) if "Paused at capture" in x.text())
-        self.assertIn("Game date  3-4-1", header)
+        self.assertIn("Game date  Apr 1, Year 3", header)
         self.assertNotIn("Tick", header)
         self.assertNotIn("/", header)
         w.copy.click()
-        self.assertIn("game date 3-4-1", self.app.clipboard().text())
+        self.assertIn("game date Apr 1, Year 3", self.app.clipboard().text())
         self.assertNotIn("tick", self.app.clipboard().text())
         with patch("dashboard.monotonic_ns", return_value=w.captured_at + 59_999_999_999):
             w.update_age()
@@ -208,7 +208,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(w.report.copper.consumed, 26)
         self.assertEqual(w.report.inputs[0].stored, 46)
         labels = " ".join(x.text() for x in w.findChildren(QLabel))
-        for text in ("ARCHIVE", "Foundry Bay.zip", "3-4-1", "Tick  10", "3-03", "184"):
+        for text in ("ARCHIVE", "Foundry Bay.zip", "Apr 1, Year 3", "Tick  10", "Mar Y3", "184"):
             self.assertIn(text, labels)
 
     def test_type_and_reset(self):
@@ -298,7 +298,7 @@ class DashboardTests(unittest.TestCase):
         self.capture_live(current)
         self.assertIn("3 completed months", w.notes.text())
         labels = [x.text() for x in w.findChildren(QLabel)]
-        for month in ("3-01", "3-02", "3-03"):
+        for month in ("Jan Y3", "Feb Y3", "Mar Y3"):
             self.assertIn(month, labels)
         w.copy.click()
         self.assertIn("Electronics | 0 | 0 | 0", self.app.clipboard().text())
