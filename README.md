@@ -7,7 +7,7 @@ COI Command Center is a Windows companion for Captain of Industry. See [Design d
 Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-click **Command Center.cmd** in the project root. First launch creates a local `.venv` and downloads PySide6 Essentials from PyPI. Once installed, the dashboard runs offline.
 
 1. For a live reading, load your island, run `web_api_start` in the game console and choose **Capture live** (F5). Alternatively, choose **Open snapshot** (Ctrl+O) or drop a current or legacy Island Reports ZIP onto the window.
-2. Compare island totals and stored quantities at the capture tick with flows for the last complete game month. The bars show the fraction in storage. A dash means the share cannot be calculated.
+2. Compare island totals and stored quantities at capture with flows for the last complete game month. The bars show the fraction in storage. A dash means the share cannot be calculated.
 3. Type the reserve percentage observed at capture or click − and + for single points. Hold either button to jump to the next multiple of five and keep stepping by five. Scroll over the field for one point per wheel notch. Leave the field empty for an unknown reading. From blank, + sets the reading to zero. **Reset** returns it to unknown. Opening another snapshot clears the reading. The app never edits the ZIP.
 4. Use **Copy report** to copy the text investigation to your clipboard.
 
@@ -27,7 +27,7 @@ py -3.12 -m venv .venv
 
 **Refresh live** (F5) reads the local game API once in the background. The age counter measures time since the last successful read. Pause the game for a more consistent snapshot. A manual reserve reading carries over only when the game, session, date and tick all match the previous live capture.
 
-If a read fails, the previous view stays available. Check that the API is running, pause and press F5 to retry. Opening a ZIP takes priority over a pending live request. When finished, run `web_api_stop` in the game console. The dashboard makes read-only requests to `127.0.0.1:3073` and keeps captures in memory.
+If a read fails, the previous view stays available. Check that the API is running, pause and press F5 to retry. Opening a ZIP takes priority over a pending live request. Press F5 after switching to queue one fresh read. Live data comes from several requests within one game day, so only archives display an exact tick. When finished, run `web_api_stop` in the game console. The dashboard makes read-only requests to `127.0.0.1:3073` and keeps captures in memory.
 
 ![Live maintenance view with synthetic data](docs/live.png)
 

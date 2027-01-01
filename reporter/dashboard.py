@@ -144,10 +144,11 @@ class Dashboard(QWidget):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.update_age)
         self.discard_pending = False
+        self.live_queued = False
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 18, 24, 18)
         header = QHBoxLayout()
-        header.addWidget(label("///   COI", "amber"))
+        header.addWidget(label("COI", "amber"))
         header.addWidget(label("Command Center", "brand"))
         header.addStretch()
         self.copy = QPushButton("Copy report")
@@ -184,7 +185,7 @@ class Dashboard(QWidget):
         drop.setContentsMargins(24, 58, 24, 58)
         column.addWidget(frame)
         for text, role in [
-            ("LIVE   /   ARCHIVE", "amber"),
+            ("LIVE   •   ARCHIVE", "amber"),
             ("Investigate maintenance", "title"),
             ("Drop an Island Reports ZIP here or choose Capture live (F5).", ""),
             ("For live capture, run web_api_start in the game console.", "muted"),
@@ -199,9 +200,10 @@ class Dashboard(QWidget):
         self.scroll.setWidget(page)
         page.ensurePolished()
         # Leave room for the vertical scrollbar even when the window is short.
-        margins = self.layout().contentsMargins()
-        self.setMinimumWidth(page.minimumSizeHint().width() + margins.left() + margins.right()
-                             + self.scroll.verticalScrollBar().sizeHint().width())
+        # Constrain the page only. Qt sizes the window for the wider of page and header.
+        self.scroll.setMinimumWidth(page.minimumSizeHint().width()
+                                    + self.scroll.verticalScrollBar().sizeHint().width())
+        self.layout().activate()
 
     def choose(self):
         name, _ = QFileDialog.getOpenFileName(self, "Open snapshot", "", "Island Reports (*.zip)")
@@ -219,6 +221,10 @@ class Dashboard(QWidget):
 
     def request_live(self):
         if self.poll.isActive():
+            if self.discard_pending:
+                self.live_queued = True
+                self.live.setEnabled(False)
+                self.live.setText("Queued…")
             return
         self.live.setEnabled(False)
         self.live.setText("Capturing…")
@@ -232,6 +238,10 @@ class Dashboard(QWidget):
         except Empty:
             return
         self.poll.stop()
+        if self.live_queued:
+            self.live_queued = False
+            self.request_live()
+            return
         self.live.setEnabled(True)
         if not self.discard_pending:
             if error is None:
@@ -258,19 +268,20 @@ class Dashboard(QWidget):
     def load(self, path):
         # Selecting an archive supersedes any pending request, even if the ZIP fails.
         self.discard_pending = True
+        self.live_queued = False
         try:
             self.display_capture(capture(path), filename=path.name)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile) as exc:
             self.show_failure(f"Could not open {path.name}: {exc}. Choose another snapshot.")
-        if not self.poll.isActive():
-            self.live.setText("Capture live" if self.captured_at is None else "Refresh live")
+        self.live.setEnabled(True)
+        self.live.setText("Capture live" if self.captured_at is None else "Refresh live")
 
     def display_capture(self, data, filename=None, captured_at=None):
         game = data["game"]
         live = captured_at is not None
-        source = "LIVE" if live else f"ARCHIVE    /    {filename}"
+        source = "LIVE" if live else f"ARCHIVE    •    {filename}"
         if live and isinstance(game.get("isPaused"), bool):
-            source += "    /    Paused at capture" if game["isPaused"] else "    /    Running at capture"
+            source += "    •    Paused at capture" if game["isPaused"] else "    •    Running at capture"
         keep = live and self.captured_at is not None and same_capture(self.data["game"], game)
         previous = self.reading.text() if keep else ""
         report = analyze(data)
@@ -298,8 +309,10 @@ class Dashboard(QWidget):
         column.setSpacing(14)
         column.addWidget(label("Maintenance", "title"))
         metadata = QHBoxLayout()
-        metadata.addWidget(label(f"{source}      •      Game date  {report.date}      •      Tick  {report.tick:,}",
-                                 "live" if live else "amber", True), 1)
+        heading = f"{source}    •    Game date  {report.date}"
+        if not live:
+            heading += f"    •    Tick  {report.tick:,}"
+        metadata.addWidget(label(heading, "live" if live else "amber", True), 1)
         age = label("", "muted") if live else None
         if live:
             metadata.addWidget(age)
@@ -347,8 +360,8 @@ class Dashboard(QWidget):
         grid.setColumnStretch(1, 1)
         supply.addLayout(grid)
         grid.addWidget(label("At capture", "muted"), 0, 1, 1, 3, Qt.AlignRight)
-        grid.addWidget(label(f"Complete month   /   {report.period}", "muted"), 0, 4, 1, 3, Qt.AlignRight)
-        for i, name in enumerate(["Material", "Stored share", "Total", "Stored", "Made", "Used", "Maint."]):
+        grid.addWidget(label(f"Complete month   •   {report.period}", "muted"), 0, 4, 1, 3, Qt.AlignRight)
+        for i, name in enumerate(["Material", "Stored share", "Stored", "Total", "Made", "Used", "Maint."]):
             grid.addWidget(label(name, "muted"), 1, i, Qt.AlignRight if i > 1 else Qt.AlignLeft)
         for row, item in enumerate((*report.inputs, report.copper), 1):
             rule = QFrame()
@@ -365,7 +378,7 @@ class Dashboard(QWidget):
             else:
                 share = label("—", "muted")
             grid.addWidget(share, row * 2 + 1, 1)
-            for i, number in enumerate([item.total, item.stored, item.produced,
+            for i, number in enumerate([item.stored, item.total, item.produced,
                                         item.consumed, item.maintenance], 2):
                 grid.addWidget(label(show(number), "value"), row * 2 + 1, i, Qt.AlignRight)
         supply.addStretch()
@@ -434,7 +447,7 @@ class Dashboard(QWidget):
         self.notes.setText("\n".join(f"•   {line}" for line in self.report.guidance) or "No additional checks suggested for this reading.")
 
     def copy_report(self):
-        QApplication.clipboard().setText(render(self.report))
+        QApplication.clipboard().setText(render(self.report, live=self.captured_at is not None))
 
 
 if __name__ == "__main__":

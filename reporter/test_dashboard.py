@@ -70,6 +70,13 @@ class DashboardTests(unittest.TestCase):
         self.capture_live(current)
         self.assertIn("Refresh", w.live.text())
         self.assertTrue(any("Paused at capture" in x.text() for x in w.findChildren(QLabel)))
+        header = next(x.text() for x in w.findChildren(QLabel) if "Paused at capture" in x.text())
+        self.assertIn("Game date  3-4-1", header)
+        self.assertNotIn("Tick", header)
+        self.assertNotIn("/", header)
+        w.copy.click()
+        self.assertIn("game date 3-4-1", self.app.clipboard().text())
+        self.assertNotIn("tick", self.app.clipboard().text())
         with patch("dashboard.monotonic_ns", return_value=w.captured_at + 59_999_999_999):
             w.update_age()
             self.assertEqual(w.age.text(), "Captured 59s ago")
@@ -90,6 +97,39 @@ class DashboardTests(unittest.TestCase):
         w.reading.setText("44")
         self.capture_live(snapshot())
         self.assertIsNone(w.report.reserve)
+
+    def test_f5_after_archive_queues_one_fresh_capture(self):
+        from threading import Event
+        release = Event()
+        w = self.window
+        calls = []
+
+        def collect(*args):
+            if args:
+                return coi.capture(*args)
+            calls.append(1)
+            if len(calls) == 1:
+                release.wait(3)
+                raise OSError("superseded")
+            fresh = snapshot()
+            fresh["game"]["tick"] = 123
+            return fresh
+
+        with patch("dashboard.capture", side_effect=collect):
+            w.live.click()
+            try:
+                w.load(self.path)
+                self.assertTrue(w.live.isEnabled())
+                w.refresh_key.activated.emit()
+                w.refresh_key.activated.emit()
+                self.assertIn("Queued", w.live.text())
+                self.assertIsNone(w.captured_at)
+            finally:
+                release.set()
+            self.wait_for_live()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(w.report.tick, 123)
+        self.assertTrue(w.error.isHidden())
 
     def test_live_failure_preserves_view_and_allows_retry(self):
         w = self.window
@@ -216,6 +256,9 @@ class DashboardTests(unittest.TestCase):
             w.resize(350, 420)
             self.app.processEvents()
             self.assertEqual(w.scroll.horizontalScrollBar().maximum(), 0)
+            for button in (w.copy, w.open_button, w.live):
+                if button.isVisible():
+                    self.assertGreaterEqual(button.width(), button.sizeHint().width(), button.text())
             for line in w.scroll.widget().findChildren(QLabel):
                 if path is None or not line.wordWrap():
                     self.assertGreaterEqual(line.width(), line.sizeHint().width(), line.text())
