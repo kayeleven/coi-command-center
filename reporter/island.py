@@ -17,14 +17,15 @@ def findings(data):
     try:
         rows = sorted(metrics(data), key=lambda r: r["name"].casefold())
         if not rows:
-            return ["No product statistics in this capture."]
-        results = diagnostics(rows, Processes(data), full=True, findings_only=True)
+            return ["No product statistics in this capture."], None
+        results = dict(diagnostics(rows, Processes(data), findings_only=True, keyed=True))
     except (KeyError, TypeError, IndexError, ValueError, AttributeError, ArithmeticError):
-        return ["Ranked checks unavailable. This capture has incomplete or invalid product data."]
-    messages = results or ["No priority exceptions detected by the available checks."]
+        return ["Ranked checks unavailable. This capture has incomplete or invalid product data."], None
+    messages = list(results.values()) or ["No priority exceptions detected by the available checks."]
     if any("dumped" not in row["history"] for row in rows):
         messages = ["Limited history. Disposal checks may be incomplete.", *messages]
-    return messages
+        results = None  # Avoid reporting a cleared warning when disposal evidence disappears.
+    return messages, results
 
 
 def closed(series, offset):
@@ -221,7 +222,7 @@ class Island(QWidget):
                 view.verticalScrollBar().value() for view in (self.alerts, self.products, self.history)
             )
         # Validate and prepare the complete replacement before mutating visible widgets.
-        messages = findings(data)
+        messages, checks = findings(data)
         stats = data["stats"]["products"]
         catalog = data.get("products")
         entries = catalog.get("products") if isinstance(catalog, dict) else None
@@ -272,6 +273,7 @@ class Island(QWidget):
         # Hidden tables can reset their scroll range when Qt lays them out on show.
         self.pending_positions = positions if refreshing and not self.isVisible() else None
         self.restore_positions(positions)
+        return {key: (name, values[1], values[0]) for key, name, values in rows}, checks
 
     def showEvent(self, event):
         super().showEvent(event)

@@ -260,6 +260,85 @@ class DashboardTests(unittest.TestCase):
         w.tabs.setCurrentIndex(0)
         self.assertEqual(w.report.reserve, 50)
 
+    def test_changes_live_archive_failure_and_repeat(self):
+        w = self.window
+        first = island_snapshot()
+        first["game"]["date"] = "7-12-30"
+        self.capture_live(first)
+        w.tabs.setCurrentIndex(2)
+        view = w.changes
+        self.assertIn("Baseline recorded", view.report)
+        self.capture_live(first)
+        self.assertIn("Same game tick", view.report)
+        w.load(self.path)
+        self.assertIn("Archives are excluded", view.report)
+        current = island_snapshot()
+        current["game"].update(tick=20, date="8-1-1", isPaused=True)
+        current["stats"]["products"]["Product_Copper"].update(quantity=0, stored=0)
+        self.capture_live(current)
+        self.assertIn("1 game day\n", view.report)
+        self.assertIn("New | Observed | Copper at zero", view.report)
+        self.assertIn("Copper | 82 | 0 | -82 | 61 | 0 | -61", view.report)
+        self.assertTrue(view.products.isVisible())
+        self.assertEqual(view.products.item(0, 3).text(), "-82")
+        result = view.report
+        self.capture_live(current)
+        self.assertEqual(view.report, result)
+        with patch("dashboard.capture", side_effect=OSError("offline")):
+            w.live.click()
+            self.wait_for_live()
+        w.copy.click()
+        self.assertEqual(self.app.clipboard().text(), result)
+        later = island_snapshot()
+        later["game"].update(tick=30, date="8-1-1")
+        self.capture_live(later)
+        self.assertIn("same game day", view.report)
+        self.assertIn("No longer listed | Observed | Copper at zero", view.report)
+        self.assertIn("Copper | 0 | 82 | 82", view.report)
+
+    def test_changes_reset_and_missing_evidence(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        for fields in [dict(sessionId="B", tick=11), dict(gameId="2", tick=12),
+                       dict(tick=3), dict(tick=5, date="8-1-30")]:
+            current = island_snapshot()
+            current["game"] = dict(w.data["game"], **fields)
+            self.capture_live(current)
+            self.assertIn("New baseline", w.changes.report)
+        current["game"]["tick"] = 6
+        del current["stats"]["products"]["Product_Copper"]["stored"]
+        self.capture_live(current)
+        self.assertIn("Copper | 82 | 82 | 0 | 61 | unknown | unknown", w.changes.report)
+        self.assertIn("cannot be compared", w.changes.report)
+        del current["game"]["sessionId"]
+        self.capture_live(current)
+        self.assertIn("Missing session", w.changes.report)
+
+    def test_changes_incomplete_history_and_product_coverage(self):
+        self.capture_live(island_snapshot())
+        partial = island_snapshot()
+        partial["game"]["tick"] += 1
+        del partial["history_monthly"]["products"]["Product_Copper"]["dumped"]
+        self.capture_live(partial)
+        self.assertIn("cannot be compared", self.window.changes.report)
+        reduced = island_snapshot()
+        reduced["game"]["tick"] += 2
+        del reduced["stats"]["products"]["Product_Copper"]
+        self.capture_live(reduced)
+        self.assertIn("Copper | 82 | unknown | unknown", self.window.changes.report)
+        self.capture_live(dict(island_snapshot(), game=dict(reduced["game"], tick=13)))
+        self.assertIn("cannot be compared", self.window.changes.report)
+
+    def test_changes_match_rule_despite_new_numbers(self):
+        for tick, amount in [(10, 9), (11, 8)]:
+            current = island_snapshot()
+            current["game"]["tick"] = tick
+            current["stats"]["products"]["Product_Electronics"]["quantity"] = amount
+            self.capture_live(current)
+        self.assertIn("Electronics", self.window.island.alerts.toPlainText())
+        self.assertNotIn("New |", self.window.changes.report)
+        self.assertNotIn("No longer listed |", self.window.changes.report)
+
     def test_live_refresh_identity_and_age(self):
         w = self.window
         current = snapshot()

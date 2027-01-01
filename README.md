@@ -21,6 +21,16 @@ The resource list includes inactive products with statistics. Catalog entries wi
 
 ![Island explorer with synthetic data](docs/island.png)
 
+### Compare live captures
+
+Select **Changes** after a live read. Let the game advance and press **F5**. The dashboard compares the two most recent distinct live ticks in memory. The interval counts game date boundaries. Inventory differences cover that interval and can include part of a month. The largest drops in island totals appear first. Unchanged rows are hidden unless a value is unknown. **Copy report** copies the comparison.
+
+A finding stays on the list when its numbers change but the same rule still applies. **No longer listed** shows the earlier finding and does not establish recovery. Check **Island** for current evidence. The dashboard withholds finding comparisons when product coverage changes, ranked checks fail or disposal history is missing.
+
+Repeated reads at the same tick keep the prior comparison point. Failed reads and archive previews leave live history alone. A new game or session, a backwards tick or date, or closing the app resets the comparison.
+
+![Changes between two synthetic live captures](docs/changes.png)
+
 ### Windows setup details
 
 The launcher checks for 64-bit Python in order of preference (3.12, 3.11, 3.13, 3.10, 3.9). If an existing `.venv` is incompatible or incomplete, close the app, rename that directory to an unused name such as `.venv-backup` and run the launcher again. The launcher leaves the old environment intact.

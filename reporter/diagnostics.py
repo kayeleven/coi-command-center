@@ -160,7 +160,7 @@ def pressure(r):
     return growing and (at_capacity(r) or stopped)
 
 
-def diagnostics(rows, graph, full=False, *, findings_only=False):
+def diagnostics(rows, graph, full=False, *, findings_only=False, keyed=False):
     index = {r["id"]: r for r in rows}
     issues = []
     systems = defaultdict(list)
@@ -169,7 +169,9 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
     quantity, duration, flows = (("total", "months", "made/used") if findings_only
                                  else ("qty", "mo", "made/use"))
 
-    def add(priority, message):
+    def add(rule, priority, message):
+        if keyed:
+            message = ((i, rule), message)
         issues.append((priority, message))
 
     for r in rows:
@@ -180,13 +182,13 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
         use = c[-1] if c else 0
         falling = r["change"] is not None and r["change"] < 0
         if s["stored"] > q:
-            add(2, f"Observed | {name} stored {s['stored']} exceeds {quantity} {q}. Check storage accounting.")
+            add("stored", 2, f"Observed | {name} stored {s['stored']} exceeds {quantity} {q}. Check storage accounting.")
         elif at_capacity(r) and falling:
-            add(4, f"Observed | {name} at reported capacity while {quantity} fell {abs(r['change'])}.")
+            add("capacity", 4, f"Observed | {name} at reported capacity while {quantity} fell {abs(r['change'])}.")
         if r["dump"] and (r["dump"][-1] or (r["residue"] and last and not i.startswith("Product_Virtual_"))):
             systems["Disposal made/dumped"].append(f"{name} {last}/{r['dump'][-1]}")
             if last > use + r["dump"][-1] and r["change"] and r["change"] > 0:
-                add(2, f"Calculated | {name} accumulating. Made {last}, dumped {r['dump'][-1]}. Check removal.")
+                add("disposal", 2, f"Calculated | {name} accumulating. Made {last}, dumped {r['dump'][-1]}. Check removal.")
         if r["residue"]:
             continue
 
@@ -200,7 +202,7 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
             usage = service_use(h.get(field))
             if usage.classification and (usage.active_months or any(s.get(field) or [])):
                 priority = 2 if usage.active_months >= 6 else 3 if usage.active_months >= 3 else 4
-                add(priority, usage.describe(label, name) + " Check demand and delivery.")
+                add(field, priority, usage.describe(label, name) + " Check demand and delivery.")
         if i == "Product_Water" and "consumedByFarms" in s:
             farm = sum(n for (period, key, side, item), n in graph.activity.items()
                        if period == "sources" and side == "produced" and item == i
@@ -209,24 +211,24 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
             critical = True
         farm_crop = any((key[2] or "").startswith("Farm") for key in graph.producing(i))
         if farm_crop and i != "Product_Water" and q and any(p[-12:]) and not any(c[-12:]):
-            add(3, f"Observed | {name} {quantity} {q}, no use in {min(12,len(c))} months. Check crop destination.")
+            add("crop", 3, f"Observed | {name} {quantity} {q}, no use in {min(12,len(c))} months. Check crop destination.")
         demand = any(c[-3:]) or s["consumed"][0] or (critical and any(c[-12:]))
         low_reserve = r["gross"] is not None and r["gross"] <= 3 and (falling or use > last)
         if not q and demand:
-            add(0, f"Observed | {name} at zero with recent use. Check supply.")
+            add("zero", 0, f"Observed | {name} at zero with recent use. Check supply.")
         elif low_reserve:
-            add(1 if critical else 2, f"Calculated | {name} {quantity} {q}, {r['gross']:.1f} {duration} without supply.")
+            add("reserve", 1 if critical else 2, f"Calculated | {name} {quantity} {q}, {r['gross']:.1f} {duration} without supply.")
         if "hit zero, recovered" in r["flags"]:
-            add(2, f"Observed | {name} recovered after reaching zero.")
+            add("recovered", 2, f"Observed | {name} recovered after reaching zero.")
         elif (q and r["cover"] is not None and r["cover"] < 12 and not r["intermittent"]
               and not low_reserve):
-            add(3, f"Calculated | {name} {r['cover']:.1f} {duration} at recent net draw.")
+            add("draw", 3, f"Calculated | {name} {r['cover']:.1f} {duration} at recent net draw.")
         if r["intermittent"] and demand and sum(p[-12:]) < sum(c[-12:]):
-            add(1 if critical else 3, f"Calculated | {name} intermittent, {min(12,len(p))} {duration} {flows} "
+            add("intermittent", 1 if critical else 3, f"Calculated | {name} intermittent, {min(12,len(p))} {duration} {flows} "
                 f"{sum(p[-12:])}/{sum(c[-12:])}. Check next replenishment.")
         if (len(p) >= 3 and not r["intermittent"] and use > last and falling
                 and use > max(p) and any(p)):
-            add(2, f"Calculated | {name} use {use} above observed peak {max(p)}. Check sustained demand.")
+            add("peak", 2, f"Calculated | {name} use {use} above observed peak {max(p)}. Check sustained demand.")
         if not demand or len(p) < 3 or r["intermittent"] or last >= mean(p[-3:-1]) or use <= last:
             continue
         candidates = graph.producing(i)
@@ -241,7 +243,7 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
             inputs = [index[j] for j in sorted(sides["consumed"]) if j in index]
             if blocked:
                 if key not in seen:
-                    add(1, f"Possible | {name} output down. Check {graph.label(key)} for backpressure "
+                    add(("blocked", key), 1, f"Possible | {name} output down. Check {graph.label(key)} for backpressure "
                         f"from accumulating {', '.join(blocked)}.")
                     seen.add(key)
                 break
@@ -250,7 +252,7 @@ def diagnostics(rows, graph, full=False, *, findings_only=False):
                 empty = [a["name"] for a in inputs if not a["q"]]
                 check = "check depleted inputs " + ", ".join(empty) if empty else (
                     "observed inputs in stock. Check delivery, pauses and output clearance")
-                add(2 if empty else 3, f"Possible | {name} made {last}, used {use}, peak {max(p)}. "
+                add(("inputs", key), 2 if empty else 3, f"Possible | {name} made {last}, used {use}, peak {max(p)}. "
                     f"{key[1] or key[0]} - {check}.")
                 break
     issues.sort(key=lambda item: item[0])

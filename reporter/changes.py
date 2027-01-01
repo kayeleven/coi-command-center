@@ -1,0 +1,144 @@
+"""In-memory comparisons between distinct live game ticks."""
+from dataclasses import dataclass
+
+from PySide6.QtWidgets import QHeaderView, QHBoxLayout, QTableWidgetItem, QVBoxLayout, QWidget
+
+from island import Priorities, Quantity, heading, table
+from maintenance import game_dates, show
+
+
+@dataclass
+class Reading:
+    session: tuple
+    tick: int
+    date: str
+    inventory: dict
+    checks: dict
+
+    @property
+    def day(self):
+        year, month, day = map(int, self.date.split("-"))
+        return (year * 12 + month) * 30 + day
+
+
+def difference(before, now):
+    if before is not None and now is not None:
+        return now - before
+
+
+def inventory_changes(before, now):
+    rows = []
+    for key in before.keys() | now.keys():
+        old_name, old_total, old_stored = before.get(key, (key, None, None))
+        name, total, stored = now.get(key, (old_name, None, None))
+        delta = difference(old_total, total)
+        stored_delta = difference(old_stored, stored)
+        if delta != 0 or stored_delta != 0:
+            rows.append((name, old_total, total, delta, old_stored, stored, stored_delta))
+    # Largest total losses first, incomplete totals last.
+    return sorted(rows, key=lambda row: (row[3] is None, row[3], row[0].casefold()))
+
+
+def transitions(before, now):
+    if before.checks is None or now.checks is None or before.inventory.keys() != now.inventory.keys():
+        return ["Inspection lists cannot be compared. Product coverage changed or checks were unavailable."]
+    messages = []
+    for label, source, other in (("New", now.checks, before.checks),
+                                 ("No longer listed", before.checks, now.checks)):
+        messages.extend(f"{label} | {message}" for key, message in source.items() if key not in other)
+    continuing = len(before.checks.keys() & now.checks.keys())
+    return messages + [f"{continuing} continuing. A listing change alone cannot confirm service recovery."]
+
+
+COLUMNS = ["Product", "Prior total", "Total now", "Δ total", "Prior stored", "Stored now", "Δ stored"]
+
+
+class Changes(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.previous = self.latest = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 12, 0, 0)
+        meta = QHBoxLayout()
+        self.source = heading("", "muted")
+        self.age = heading("", "muted")
+        meta.addWidget(self.source, 1)
+        meta.addWidget(self.age)
+        layout.addLayout(meta)
+        self.interval = heading("")
+        layout.addWidget(self.interval)
+        self.alerts = Priorities()
+        self.alerts.setReadOnly(True)
+        self.summary = heading("", "muted")
+        self.products = table(COLUMNS)
+        self.products.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
+        self.products.setAccessibleName("Inventory changes")
+        self.products.setWordWrap(False)
+        self.alerts.setAccessibleName("Inspection changes")
+        self.alerts.setAcceptDrops(False)
+        self.source.setWordWrap(True)
+        self.products.setColumnWidth(0, 200)
+        layout.addWidget(self.alerts, 1)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.products, 2)
+        self.spacer = QWidget()
+        layout.addWidget(self.spacer, 1)
+
+    def advance(self, game, inventory, checks):
+        session = (game.get("gameId"), game.get("sessionId"))
+        tick = game.get("tick")
+        if any(value in (None, "") for value in session) or not isinstance(tick, int):
+            self.previous = self.latest = None
+            return "Missing session or tick. Live comparison unavailable."
+        current = Reading(session, tick, game["date"], inventory, checks)
+        last = self.latest
+        self.latest = current
+        if last is None:
+            return "Baseline recorded. Refresh after game time advances."
+        if session != last.session or tick < last.tick or current.day < last.day or (
+                tick == last.tick and current.day != last.day):
+            self.previous = None
+            return "Session or timeline changed. New baseline recorded."
+        if tick > last.tick:
+            self.previous = last
+        if self.previous is None:
+            return "Same game tick. Refresh after game time advances."
+
+    def populate(self, game, source, inventory, checks):
+        self.source.setText(source)
+        self.age.clear()
+        status = (self.advance(game, inventory, checks) if game is not None else
+                  "Archives are excluded from live comparisons. Press F5 to resume.")
+        for widget in (self.alerts, self.summary, self.products):
+            widget.setVisible(status is None)
+        self.spacer.setVisible(status is not None)
+        self.products.setRowCount(0)
+        if status:
+            self.interval.setText(status)
+            self.report = source + "\n" + status
+            return
+
+        before, now = self.previous, self.latest
+        days = now.day - before.day
+        elapsed = f"{days} game day{'s' if days != 1 else ''}" if days else "same game day"
+        interval = f"Since {game_dates(before.date)[0]}   •   {elapsed}"
+        self.interval.setText(interval)
+        messages = transitions(before, now)
+        self.alerts.set_findings(messages)
+        rows = inventory_changes(before.inventory, now.inventory)
+        summary = ("Changed or incomplete inventory   •   Change since the previous live capture"
+                   if rows else "No changes in total or stored inventory.")
+        self.summary.setText(summary)
+        lines = [source, interval, *messages, summary]
+        if rows:
+            lines.append(" | ".join(COLUMNS))
+        self.products.setRowCount(len(rows))
+        for row, (name, *values) in enumerate(rows):
+            item = QTableWidgetItem(name)
+            item.setToolTip(name)
+            self.products.setItem(row, 0, item)
+            for column, value in enumerate(values, 1):
+                self.products.setItem(row, column, Quantity(value))
+            lines.append(" | ".join([name, *map(show, values)]))
+        self.products.scrollToTop()
+        self.report = "\n".join(lines)
