@@ -174,6 +174,8 @@ class TrialTests(unittest.TestCase):
     def test_policy_error(self, popen):
         popen.return_value.__enter__.return_value = popen.return_value
         popen.return_value.poll.return_value = popen.return_value.returncode = -1058471934
-        with self.assertRaisesRegex(RuntimeError, "Code Integrity"):
+        with self.assertRaisesRegex(RuntimeError, "Code Integrity") as blocked:
             with runtime.server("example", Path("example.gguf"), None, 4096):
                 self.fail()
+        self.assertNotIn("--server", str(blocked.exception))
+        self.assertIn("local/llama/", str(blocked.exception))

@@ -19,6 +19,7 @@ except ModuleNotFoundError as exc:
 
 from test_dashboard import snapshot
 from local_inference import Session, ContextFull
+from assistant_panel import display_markdown
 
 
 @contextmanager
@@ -128,6 +129,37 @@ class ChatTests(unittest.TestCase):
         self.assertIn("Show **sample**", doc.toPlainText())
         self.assertEqual(doc.find("Guide").charFormat().anchorHref(), "https://example.com")
         self.assertEqual(panel.history[-1]["content"], markdown + tail)
+
+    def test_multiline_prose_and_visible_link(self):
+        source = "Iron 10\nCoal 20\n\n[Guide](https://example.com)"
+        self.requests.side_effect = lambda *a, **k: stream(json.dumps(source)[1:-1].encode())
+        self.send("Materials")
+        self.wait(lambda: len(self.panel.history) == 2)
+        doc = self.panel.transcript.document()
+        self.assertIn("Iron 10\nCoal 20", doc.toPlainText())
+        self.assertEqual(self.panel.history[-1]["content"], source)
+        link = doc.find("Guide").charFormat()
+        self.assertEqual(link.foreground().color().name(), "#78dce8")
+        self.assertTrue(link.fontUnderline())
+        self.assertEqual(link.toolTip(), "https://example.com")
+
+    def test_markdown_preserves_code_and_tables(self):
+        for block in ("```text\nIron 10\nCoal 20\n```", "~~~\nA\nB\n~~~",
+                      "    a\n    b", "|A|B|\n|---|---|\n|1|2|", "A|B\n---|---\n1|2"):
+            self.assertEqual(display_markdown(block), block)
+
+    def test_incomplete_marker_has_own_plain_block(self):
+        for reply in (b"# Heading", b"- First item"):
+            with self.subTest(reply=reply):
+                self.requests.side_effect = lambda *a, **k: stream(reply, b"length")
+                self.send("Continue")
+                self.wait(self.panel.error.isVisible)
+                marker = self.panel.transcript.document().find("Incomplete turn")
+                self.assertFalse(marker.isNull())
+                self.assertIsNone(marker.currentList())
+                self.assertEqual(marker.blockFormat().headingLevel(), 0)
+                self.assertLess(marker.charFormat().fontWeight(), 600)
+                self.panel.clear.click()
 
     def test_markdown_table_and_no_html(self):
         panel = self.panel

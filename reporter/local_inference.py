@@ -107,7 +107,7 @@ def server(exe, model, projector, context, device=None, *, stop=None, key=None):
             if process.poll() is not None:
                 if process.returncode & 0xffffffff == 0xc0e90002:
                     raise RuntimeError("Windows Code Integrity blocked the runtime (0xC0E90002). "
-                                       "Use --server with a policy-approved build.")
+                                       "Install a policy-approved llama build in local/llama/ or on PATH. See docs/inference-trial.md.")
                 raise RuntimeError(f"llama-server exited ({process.returncode}). Check startup log above.")
             try:
                 with request(port, "/health", timeout=1, key=key) as response:

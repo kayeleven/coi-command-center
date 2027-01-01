@@ -1,5 +1,7 @@
 """Qt controls for the local assistant. Only the GUI thread touches widgets."""
+from html import escape
 from queue import Empty
+import re
 
 from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -10,6 +12,51 @@ from PySide6.QtWidgets import (
 )
 
 from chat import LocalModel
+
+
+def display_markdown(source):
+    """Preserve prose line breaks without modifying code, table rows or history."""
+    lines = source.replace("\r\n", "\n").split("\n")
+    fence = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            continue
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening.group(1)
+        elif (stripped and i + 1 < len(lines) and lines[i + 1].strip()
+              and not line.startswith(("    ", "\t")) and not line.endswith(("  ", "\\"))
+              and not (stripped.startswith("|") or "|" in line and "|" in lines[i + 1])):
+            lines[i] += "  "
+    return "\n".join(lines)
+
+
+def style_links(document, start):
+    # Qt assigns an explicit foreground to Markdown anchors. Override only
+    # those fragments, leaving bold, italics and their destinations intact.
+    block = document.findBlock(start)
+    links = []
+    while block.isValid():
+        it = block.begin()
+        while not it.atEnd():
+            fragment = it.fragment()
+            href = fragment.charFormat().anchorHref()
+            if href and fragment.position() >= start:
+                links.append((fragment.position(), fragment.length(), href))
+            it += 1
+        block = block.next()
+    cursor = QTextCursor(document)
+    for position, length, href in links:
+        cursor.setPosition(position)
+        cursor.setPosition(position + length, QTextCursor.KeepAnchor)
+        style = QTextCharFormat()
+        style.setForeground(QColor("#78dce8"))
+        style.setFontUnderline(True)
+        style.setToolTip(escape(href))
+        cursor.mergeCharFormat(style)
 
 
 class Composer(QPlainTextEdit):
@@ -116,6 +163,8 @@ class Assistant(QWidget):
         closing = self.model is not None and self.model.stop.is_set()
         self.send.setEnabled(not busy and not closing and bool(self.prompt.toPlainText().strip()))
         self.prompt.setReadOnly(busy)
+        self.prompt.setAcceptDrops(False)
+        self.prompt.viewport().setAcceptDrops(False)
         self.release.setEnabled(self.model is not None and not closing)
         self.release.setText("Stop and unload" if busy else "Unload model")
         self.clear.setEnabled(not busy and not self.transcript.document().isEmpty())
@@ -194,7 +243,9 @@ class Assistant(QWidget):
         cursor.removeSelectedText()
         cursor.setBlockFormat(QTextBlockFormat())
         cursor.setCharFormat(QTextCharFormat())
-        cursor.insertMarkdown(markdown, QTextDocument.MarkdownDialectGitHub | QTextDocument.MarkdownNoHTML)
+        cursor.insertMarkdown(display_markdown(markdown),
+                              QTextDocument.MarkdownDialectGitHub | QTextDocument.MarkdownNoHTML)
+        style_links(self.transcript.document(), self.answer_start)
         cursor.endEditBlock()
         if follow:
             bar.setValue(bar.maximum())
@@ -242,15 +293,23 @@ class Assistant(QWidget):
                 self.unload()
 
     def failed(self, message):
+        bar = self.transcript.verticalScrollBar()
+        follow = self.pending is not None and bar.value() == bar.maximum()
         if self.pending is not None:
             self.preview.stop()
             self.render_preview()
             self.partial.clear()
-            self.append("\n[Incomplete turn • excluded from conversation history]")
+            cursor = QTextCursor(self.transcript.document())
+            cursor.movePosition(QTextCursor.End)
+            cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
+            cursor.insertText("[Incomplete turn • excluded from conversation history]", QTextCharFormat())
             self.prompt.setPlainText(self.pending)
             self.pending = None
         self.error.setText(message)
         self.error.show()
+        if follow:
+            self.layout().activate()
+            bar.setValue(bar.maximum())
 
     def unload(self):
         self.idle.stop()

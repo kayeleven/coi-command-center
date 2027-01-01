@@ -1,10 +1,10 @@
 # COI Command Center
 
-COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data, how the dashboard works and what the planned local assistant should do.
+COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data, how the dashboard works and the scope of the local assistant.
 
 ## Local assistant (optional)
 
-Open **Assistant** in the Windows dashboard before or after loading a capture. Set up the [local model and server](docs/inference-trial.md) first. The first message loads the model. Press Enter to send or Shift+Enter for a new line. Replies render as Markdown while streaming. Formatting may change as a table or code block fills in. Chat requests direct answers with thinking disabled in the Gemma template. The standalone trial keeps its separate reasoning budget. User messages remain literal. The viewer disables raw HTML and external resource loading.
+Open **Assistant** in the Windows dashboard before or after loading a capture. Set up the [local model and server](docs/inference-trial.md) first. The first message loads the model. Press Enter to send or Shift+Enter for a new line. Replies render as Markdown while streaming. Formatting may change as a table or code block fills in. Chat requests direct answers with thinking disabled in the Gemma template. The standalone trial keeps its separate reasoning budget. User messages remain literal. Single line breaks in prose stay visible. Hover over a link to inspect its address. Links do not open automatically. The viewer disables raw HTML and external resource loading.
 
 **The assistant sees only this conversation.** It has no access to game telemetry, screenshots or tools yet. Switching saves leaves the same conversation open. Use **New chat** to clear it. Closing Command Center ends the session.
 
@@ -85,7 +85,7 @@ If a read fails, the previous view stays available. Check that the API is runnin
 
 ![Live maintenance view with synthetic data](docs/live.png)
 
-For ZIP export and persistent report history, use [Island Reports 2.2](reporter/README.txt) via `reporter/Start.cmd`. The [command-line report](#offline-maintenance-check) shares the dashboard's maintenance analysis. Both older tools still work without Qt. Local chat is planned.
+For ZIP export and persistent report history, use [Island Reports 2.2](reporter/README.txt) via `reporter/Start.cmd`. The [command-line report](#offline-maintenance-check) shares the dashboard's maintenance analysis. Both older tools still work without Qt. Local chat is available in the Windows dashboard’s **Assistant** tab.
 
 ## First investigation
 
