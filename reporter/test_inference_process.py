@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+import venv
 from unittest.mock import patch
 
 from inference_process import owned_process
@@ -22,6 +23,28 @@ def listener(marker, phase):
         marker.with_suffix(".tmp").write_text(str(sock.getsockname()[1]))
         marker.with_suffix(".tmp").replace(marker)
         time.sleep(30)
+
+
+def delayed_owner(marker, phase):
+    import windows_job
+    assign = windows_job.assign
+
+    def delayed_assign(job, process):
+        # Allow a venv redirector enough time to spawn outside the job.
+        time.sleep(0.3)
+        assign(job, process)
+
+    with patch("windows_job.assign", delayed_assign):
+        with owned_process([sys.executable, str(HERE), "listen", str(marker), "ready"]) as child:
+            for _ in range(200):
+                if marker.exists():
+                    if phase == "abrupt":
+                        os._exit(0)  # Bypass context cleanup in this test owner only.
+                    return
+                if child.poll() is not None:
+                    break
+                time.sleep(0.05)
+            raise RuntimeError("Delayed listener never became ready")
 
 
 def owner(marker, phase):
@@ -49,6 +72,28 @@ class WindowsOwnershipTests(unittest.TestCase):
                 except OSError:
                     time.sleep(0.05)
         self.fail("Owned listener still bound")
+
+    def test_delayed_assignment_in_windows_venv(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / "test venv"
+            venv.EnvBuilder(with_pip=False, symlinks=False).create(env)
+            python = env / "Scripts" / "python.exe"
+            for phase in ("normal", "abrupt"):
+                with self.subTest(phase=phase):
+                    marker = Path(folder) / phase
+                    subprocess.run([str(python), str(HERE), "delayed", str(marker), phase],
+                                   check=True, timeout=20)
+                    self.check_released(int(marker.read_text()))
+
+    def test_missing_executable_reports_one_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = str(Path(folder) / "missing-server.exe")
+            result = subprocess.run([sys.executable, "-I", "-S", str(HERE.with_name("inference_process.py")),
+                                     missing], input=b"1", capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertIn(b"missing-server.exe", result.stderr)
+        self.assertIn(b"WinError 2", result.stderr)
 
     def test_job_assignment_failure_blocks_launch(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -88,7 +133,9 @@ class WindowsOwnershipTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] in ("listen", "owner"):
+    if len(sys.argv) == 4 and sys.argv[1] == "delayed":
+        delayed_owner(Path(sys.argv[2]), sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] in ("listen", "owner"):
         target = listener if sys.argv[1] == "listen" else owner
         target(Path(sys.argv[2]), sys.argv[3])
     else:

@@ -33,7 +33,10 @@ def owned_process(args):
     # a model. Start only a small interpreter until ownership is confirmed.
     # EOF before the single start byte means the owner disappeared.
     from windows_job import kill_on_close
-    with _child([sys.executable, "-I", "-S", os.path.abspath(__file__), *args],
+    # A Windows venv redirector can spawn the real interpreter before
+    # assignment. Put the interpreter that reads the gate in the job directly.
+    interpreter = getattr(sys, "_base_executable", None) or sys.executable
+    with _child([interpreter, "-I", "-S", os.path.abspath(__file__), *args],
                 stdin=subprocess.PIPE) as gate:
         with kill_on_close(gate.pid):
             gate.stdin.write(b"1")
@@ -45,5 +48,8 @@ if __name__ == "__main__":
     if sys.stdin.buffer.read(1) == b"1":
         # Preserve the full Windows exit status, including policy errors.
         import ctypes
-        code = subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL)
+        try:
+            code = subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL)
+        except OSError as exc:
+            sys.exit(f"Could not start {sys.argv[1]}: {exc}")
         ctypes.windll.kernel32.ExitProcess(ctypes.c_uint(code))
