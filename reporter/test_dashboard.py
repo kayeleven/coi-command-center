@@ -136,6 +136,27 @@ class DashboardTests(unittest.TestCase):
         island.alerts.set_findings(["Observed | <b>Ore</b> & coal"])
         self.assertIn("<b>Ore</b> & coal", island.alerts.toPlainText())
 
+    def test_island_table_focus_contrast(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+
+        def border_luminance(table):
+            image = table.grab().toImage()
+            color = image.pixelColor(image.width() // 2, 0)
+            channels = (color.redF(), color.greenF(), color.blueF())
+            return sum(weight * (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+                       for weight, c in zip((0.2126, 0.7152, 0.0722), channels))
+
+        for table in (w.island.products, w.island.history):
+            w.island.search.setFocus()
+            self.app.processEvents()
+            normal = border_luminance(table)
+            table.setFocus(Qt.TabFocusReason)
+            self.app.processEvents()
+            focused = border_luminance(table)
+            self.assertGreaterEqual((focused + 0.05) / (normal + 0.05), 3)
+
     def test_island_sort_and_refresh(self):
         w = self.window
         d = island_snapshot()
