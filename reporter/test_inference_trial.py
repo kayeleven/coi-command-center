@@ -74,6 +74,16 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(len(requests), 2)
 
     @patch("inference_trial.subprocess.Popen")
+    def test_unified_cli_owns_one_child(self, popen):
+        popen.return_value.poll.return_value = 1
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            with trial.server("llama.EXE", Path("example.gguf"), None, 4096, "Vulkan0"):
+                self.fail()
+        command = popen.call_args.args[0]
+        self.assertEqual(command[:2], ["llama.EXE", "serve-child"])
+        self.assertEqual(command[-2:], ["--device", "Vulkan0"])
+
+    @patch("inference_trial.subprocess.Popen")
     def test_cleanup_after_failure(self, popen):
         popen.return_value.poll.return_value = None
         with patch("inference_trial.request", side_effect=ValueError("bad response")):

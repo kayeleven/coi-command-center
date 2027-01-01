@@ -55,12 +55,18 @@ def request(port, path, payload=None, timeout=180):
 
 
 @contextmanager
-def server(exe, model, projector, context):
+def server(exe, model, projector, context, device=None):
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
-    args = [str(exe), "--host", HOST, "--port", str(port), "-m", str(model),
-            "-c", str(context), "-np", "1", "--slots", "--jinja", "--no-webui"]
+    command = [str(exe)]
+    if Path(exe).stem.lower() == "llama":
+        # The unified CLI's "serve" starts a shared router outside our lifetime.
+        command.append("serve-child")
+    args = command + ["--host", HOST, "--port", str(port), "-m", str(model),
+                      "-c", str(context), "-np", "1", "--slots", "--jinja", "--no-webui"]
+    if device:
+        args.extend(["--device", device])
     if projector:
         args.extend(["--mmproj", str(projector)])
     start = time.perf_counter()
@@ -145,6 +151,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", type=Path, default=os.getenv("COI_MODEL_DIR"))
     parser.add_argument("--server", type=Path)
+    parser.add_argument("--device", default=os.getenv("COI_LLAMA_DEVICE"))
     parser.add_argument("--context", type=int, default=32768)
     args = parser.parse_args()
     if args.context <= RESERVE:
@@ -158,12 +165,15 @@ def main():
     model, projector = discover(folder)
     exe = args.server or ROOT / "local" / "llama" / "llama-server.exe"
     if not args.server and not exe.is_file():
-        exe = shutil.which("llama-server")
+        exe = shutil.which("llama-server") or shutil.which("llama")
     if not exe or not Path(exe).is_file():
-        parser.error("Supply --server with the path to llama-server.")
-    print(f"Model {model.name} | Projector {projector.name if projector else 'none'} "
+        parser.error("Supply --server with the path to llama-server or llama.")
+    device_config = ROOT / "local" / "llama-device.txt"
+    if args.device is None and device_config.is_file():
+        args.device = device_config.read_text(encoding="utf-8-sig").strip()
+    print(f"Device {args.device or 'auto'} | Model {model.name} | Projector {projector.name if projector else 'none'} "
           f"| Requested context {args.context:,}", flush=True)
-    with server(Path(exe).resolve(), model.resolve(), projector, args.context) as session:
+    with server(Path(exe).absolute(), model.resolve(), projector, args.context, args.device) as session:
         trial(*session)
 
 
