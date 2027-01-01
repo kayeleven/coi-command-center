@@ -192,6 +192,7 @@ class Assistant(QWidget):
                 break
             if event == "closed":
                 self.poll.stop()
+                self.idle.stop()
                 self.model = None
                 self.status.setToolTip("")
                 self.status.setText("Model unloaded")
@@ -206,11 +207,14 @@ class Assistant(QWidget):
             elif event == "text":
                 self.status.setText("Responding…")
                 self.append(value)
-            elif event == "done":
-                self.format_answer(value)
-                self.history.extend([{"role": "user", "content": self.pending},
-                                     {"role": "assistant", "content": value}])
-                self.pending = None
+            elif event in ("done", "retry"):
+                if event == "retry":
+                    self.failed(value)
+                else:
+                    self.format_answer(value)
+                    self.history.extend([{"role": "user", "content": self.pending},
+                                         {"role": "assistant", "content": value}])
+                    self.pending = None
                 self.status.setText("Model ready")
                 self.controls()
                 self.arm_idle()

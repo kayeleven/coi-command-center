@@ -72,7 +72,7 @@ def main():
     print(f"Device {device or 'auto'} | Model {model.name} | Projector {projector.name if projector else 'none'} "
           f"| Requested context {args.context:,}", flush=True)
     with server(exe, model, projector, args.context, device) as session:
-        trial(*session)
+        trial(session.port, session.start, session.ready)
 
 
 if __name__ == "__main__":

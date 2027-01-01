@@ -36,6 +36,36 @@ class TrialTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Found 0 models"):
                 trial.main()
 
+    def test_setup_guidance_without_cli_flags(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runtime, "ROOT", Path(tmp)), \
+                patch.dict(runtime.os.environ, {}, clear=True), patch.object(runtime.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "local/model-dir.txt") as missing:
+                runtime.configuration()
+            self.assertNotIn("--", str(missing.exception))
+            self.assertIn("docs/inference-trial.md", str(missing.exception))
+            (Path(tmp) / "model.gguf").touch()
+            with self.assertRaisesRegex(ValueError, "local/llama/") as absent:
+                runtime.configuration(Path(tmp))
+            self.assertNotIn("--", str(absent.exception))
+            self.assertIn("docs/inference-trial.md", str(absent.exception))
+
+    @patch("local_inference.http.client.HTTPConnection")
+    def test_context_http_errors(self, connection):
+        response = connection.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 400
+        response.read.return_value = b'{"error":{"type":"exceed_context_size_error","code":400}}'
+        with self.assertRaisesRegex(runtime.ContextFull, "New chat"):
+            with runtime.request(1234, "/test"):
+                self.fail()
+        response.read.return_value = b'{"error":{"message":"invalid field"}}'
+        with self.assertRaisesRegex(RuntimeError, "invalid field"):
+            with runtime.request(1234, "/test"):
+                self.fail()
+
+    def test_streamed_context_error(self):
+        with self.assertRaisesRegex(runtime.ContextFull, "New chat"):
+            runtime.read_stream(io.BytesIO(b'data: {"error":{"code":"context_length_exceeded"}}\n'))
+
     def test_cache_counts(self):
         self.assertEqual(trial.cache_report(100, 0), "Cached 0 (0.0%) | Newly processed 100")
         for cached in (None, -1, 101):

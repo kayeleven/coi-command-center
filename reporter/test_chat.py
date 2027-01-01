@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
@@ -17,11 +17,12 @@ except ModuleNotFoundError as exc:
     raise unittest.SkipTest("Install requirements.txt to exercise chat")
 
 from test_dashboard import snapshot
+from local_inference import Session, ContextFull
 
 
 @contextmanager
 def synthetic_server(*args, **kwargs):
-    yield 1234, 0, 1
+    yield Session(1234, 0, 1, Mock(poll=lambda: None))
 
 
 def stream(answer=b"Idle", finish=b"stop"):
@@ -162,10 +163,54 @@ class ChatTests(unittest.TestCase):
         self.wait(lambda: len(panel.history) == 2)
         self.requests.side_effect = lambda *a, **k: stream(b"cut", b"length")
         self.send("Next")
-        self.wait(lambda: panel.model is None)
+        self.wait(panel.error.isVisible)
+        self.assertTrue(panel.idle.isActive())
+        self.assertTrue(panel.send.isEnabled())
         self.assertIn("Token limit", panel.error.text())
         self.assertEqual(len(panel.history), 2)
         self.assertEqual(panel.prompt.toPlainText(), "Next")
+
+        self.requests.side_effect = lambda *a, **k: stream()
+        panel.send.click()
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.server.call_count, 1)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][1:], panel.history[:-1])
+
+    def test_full_context_can_start_over_without_reload(self):
+        panel = self.panel
+        self.requests.side_effect = ContextFull("Choose New chat")
+        self.send("Large prompt")
+        self.wait(panel.error.isVisible)
+        self.assertIn("New chat", panel.error.text())
+        self.assertEqual(panel.history, [])
+        self.assertEqual(panel.prompt.toPlainText(), "Large prompt")
+        panel.clear.click()
+        self.requests.side_effect = lambda *a, **k: stream()
+        self.send("Small prompt")
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertEqual(self.server.call_count, 1)
+
+    def test_idle_exit_reports_code_and_reloads(self):
+        process = Mock()
+        process.poll.return_value = None
+
+        @contextmanager
+        def exiting(*args, **kwargs):
+            yield Session(1234, 0, 1, process)
+
+        self.server.side_effect = exiting
+        panel = self.panel
+        self.send("Start")
+        self.wait(lambda: len(panel.history) == 2)
+        process.poll.return_value = 3
+        self.wait(lambda: panel.model is None)
+        self.assertIn("code 3", panel.error.text())
+        self.assertFalse(panel.idle.isActive())
+        self.server.side_effect = synthetic_server
+        self.send("Continue")
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.server.call_count, 2)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][1:], panel.history[:-1])
 
     def test_stop_during_load_never_sends(self):
         starting = Event()
@@ -175,7 +220,7 @@ class ChatTests(unittest.TestCase):
             starting.set()
             if stop.wait(5):
                 raise InterruptedError("Cancelled")
-            yield 1234, 0, 1
+            yield Session(1234, 0, 1, Mock(poll=lambda: None))
 
         self.server.side_effect = loading
         self.send("Cancel")

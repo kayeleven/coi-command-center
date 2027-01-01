@@ -10,7 +10,7 @@ Open **Assistant** in the Windows dashboard before or after loading a capture. S
 
 - **Unload model** releases the local server and keeps completed turns for the next request. The default idle timeout is 15 minutes. Choose 5, 15, 30 or 60 minutes, or **Manual only** for this session.
 - **Stop and unload** cancels a pending turn. Interrupted or truncated answers stay marked incomplete and are excluded from later prompts. Edit or resend the restored message.
-- Chat uses one 32,768-token slot and sends the complete history each turn. If it fills up, start a new chat. There is no automatic summary or persistent conversation storage.
+- Chat uses one 32,768-token slot and sends the complete history each turn. If it fills up, shorten your message or start a new chat. Context and reply limits keep the model loaded until the idle timeout or manual unload. If the server exits unexpectedly, the dashboard reports the exit code and reloads on your next message. There is no automatic summary or persistent conversation storage.
 
 ## Local inference trial (optional)
 

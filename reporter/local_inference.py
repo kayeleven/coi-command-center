@@ -28,6 +28,27 @@ def discover(folder):
     return models[0], vision[0] if vision else None
 
 
+class ContextFull(RuntimeError):
+    """The request exceeds the context window. The server can accept a shorter one."""
+
+
+def check_context(error):
+    if isinstance(error, dict):
+        kind = error.get("type")
+        code = error.get("code")
+        message = str(error.get("message", ""))
+    else:
+        kind = code = None
+        message = str(error)
+    kinds = ("exceed_context_size_error", "context_length_exceeded", "context_size_exceeded")
+    if kind in kinds or code in kinds or any(phrase in message.lower() for phrase in (
+        "exceeds the available context", "exceeds the context", "context window is full",
+        "context size exceeded", "exceeds the maximum context", "context length exceeded",
+    )):
+        raise ContextFull("The conversation is too long for the model. Shorten your message "
+                          "or choose New chat to start over.")
+
+
 @contextmanager
 def request(port, path, payload=None, timeout=180, key=None):
     conn = http.client.HTTPConnection(HOST, port, timeout=timeout)
@@ -39,11 +60,25 @@ def request(port, path, payload=None, timeout=180, key=None):
         conn.request("POST" if body else "GET", path, body, headers)
         with conn.getresponse() as response:
             if response.status != 200:
-                raise RuntimeError(f"{path} HTTP {response.status}: "
-                                   + response.read(500).decode(errors="replace"))
+                detail = response.read(4096).decode(errors="replace")
+                if response.status in (400, 413):
+                    try:
+                        data = json.loads(detail)
+                    except ValueError:
+                        data = detail
+                    check_context(data.get("error", data) if isinstance(data, dict) else data)
+                raise RuntimeError(f"{path} HTTP {response.status}: {detail[:500]}")
             yield response
     finally:
         conn.close()
+
+
+@dataclass
+class Session:
+    port: int
+    start: float
+    ready: float
+    process: object
 
 
 @contextmanager
@@ -84,7 +119,7 @@ def server(exe, model, projector, context, device=None, *, stop=None, key=None):
         else:
             raise TimeoutError("Server not ready after five minutes.")
         ready = time.perf_counter()
-        yield port, start, ready
+        yield Session(port, start, ready, process)
 
 
 @dataclass
@@ -110,6 +145,7 @@ def read_stream(response, on_text=None):
             break
         event = json.loads(data)
         if "error" in event:
+            check_context(event["error"])
             raise RuntimeError(str(event["error"]))
         usage = event.get("usage") or usage
         timings.update(event.get("timings") or {})
@@ -141,14 +177,14 @@ def configuration(model_dir=None, executable=None, device=None):
     if folder is None:
         config = ROOT / "local" / "model-dir.txt"
         if not config.is_file():
-            raise ValueError("Supply --model-dir or set local/model-dir.txt.")
+            raise ValueError("Save the model folder path in local/model-dir.txt. See docs/inference-trial.md for setup.")
         folder = Path(config.read_text(encoding="utf-8-sig").strip())
     model, projector = discover(Path(folder))
     exe = executable or ROOT / "local" / "llama" / "llama-server.exe"
     if not executable and not exe.is_file():
         exe = shutil.which("llama-server") or shutil.which("llama")
     if not exe or not Path(exe).is_file():
-        raise ValueError("Supply --server with the path to llama-server or llama.")
+        raise ValueError("Place llama-server.exe and its dependencies in local/llama/ or install llama on PATH. See docs/inference-trial.md for setup.")
     device = device or os.getenv("COI_LLAMA_DEVICE")
     device_config = ROOT / "local" / "llama-device.txt"
     if device is None and device_config.is_file():

@@ -3,7 +3,7 @@ from queue import SimpleQueue
 from secrets import token_urlsafe
 from threading import Event, Thread
 
-from local_inference import configuration, read_stream, request, server
+from local_inference import ContextFull, configuration, read_stream, request, server
 
 SYSTEM = """You are a peer engineer discussing Captain of Industry with the player.
 You can only see this conversation. You have no game data, screenshots or tools.
@@ -28,9 +28,13 @@ class LocalModel:
         try:
             exe, model, projector, device = configuration()
             with server(exe, model, projector, 32768, device, stop=self.stop, key=self.key) as session:
-                self.port = session[0]
+                self.port = session.port
                 self.events.put(("ready", model.name))
-                self.stop.wait()
+                while not self.stop.wait(0.25):
+                    code = session.process.poll()
+                    if code is not None:
+                        error = f"Local server exited unexpectedly (code {code}). Send again to reload."
+                        break
         except Exception as exc:
             if not self.stop.is_set():
                 error = str(exc)
@@ -49,8 +53,11 @@ class LocalModel:
             with request(self.port, "/v1/chat/completions", payload, key=self.key) as response:
                 result = read_stream(response, lambda text: self.events.put(("text", text)))
             if result.truncated:
-                raise RuntimeError("Token limit reached. Try a narrower question.")
+                self.events.put(("retry", "Token limit reached. Try a narrower question."))
+                return
             self.events.put(("done", result.answer))
+        except ContextFull as exc:
+            self.events.put(("retry", str(exc)))
         except Exception as exc:
             self.events.put(("error", str(exc)))
 
