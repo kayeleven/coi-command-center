@@ -6,10 +6,10 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QGridLayout, QStyledItemDelegate, QStyle, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
+    QGridLayout, QStyledItemDelegate, QStyle, QTabBar, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from coi import metrics
+from coi import attribution, dumped_for_period, metrics
 from diagnostics import Processes, diagnostics
 from maintenance import game_dates, show
 
@@ -150,10 +150,62 @@ class Quantity(QTableWidgetItem):
         return self.quantity < other.quantity
 
 
+def contributor_html(entry, names, label, side, selected):
+    """Compact only explicit recipe equations that contain the selected product."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("recipe"), str) or not entry["recipe"]:
+        return escape(label)
+
+    def lookup(field):
+        key = entry.get(field)
+        if isinstance(key, str) and key:
+            return str(names.get(key) or key)
+        return ""
+
+    recipe = lookup("recipe")
+    machine = lookup("machine")
+    text = escape(recipe)
+    if recipe.count("→") == 1:
+        inputs, outputs = ([part.strip() for part in half.split(" + ")] for half in recipe.split("→"))
+        relevant = inputs if side == "consumed" else outputs
+        if all(inputs + outputs) and selected.casefold() in {name.casefold() for name in relevant}:
+            if side == "consumed":
+                text = f"→ <b>{escape(outputs[0])}</b>"
+                if len(outputs) > 1:
+                    text += f' <span style="color:#aebdc8">({escape(", ".join(outputs[1:]))})</span>'
+            else:
+                text = escape(" + ".join(inputs)) + " →"
+    if machine:
+        text += f'<br><span style="font-size:13px;color:#aebdc8">{escape(machine)}</span>'
+    return f'<span title="{escape(recipe)}">{text}</span>'
+
+
+def source_section(source, key, side, period, selected, dumped):
+    products = source.get("products") if isinstance(source, dict) else None
+    product = products.get(key) if isinstance(products, dict) else None
+    group = product.get(side) if isinstance(product, dict) else None
+    names = source.get("names") if isinstance(source, dict) else None
+    names = names if isinstance(names, dict) else {}
+    result = attribution(group, names, dumped)
+    html = [f'<p style="color:#ffbb54"><b>{escape(period)}</b> &nbsp; • &nbsp; Total {show(result.total)}</p>']
+    if result.rows:
+        html.append('<table width="100%" cellspacing="0" cellpadding="4">'
+                    '<tr style="color:#aebdc8"><td>Contributor</td>'
+                    '<td align="right">Amount</td><td align="right">Share</td></tr>')
+        for entry, (label, quantity, share) in zip(group["rows"], result.rows):
+            contributor = contributor_html(entry, names, label, side, selected)
+            html.append(f'<tr><td>{contributor}</td><td align="right">{show(quantity)}</td>'
+                        f'<td align="right" style="color:#79d7c6">{share}</td></tr>')
+        html.append('</table>')
+    if result.warning:
+        html.append(f'<p style="color:#aebdc8">{escape(result.warning)}</p>')
+    return "".join(html)
+
+
 class Island(QWidget):
     def __init__(self):
         super().__init__()
         self.setStyleSheet("""
+            QTabBar::tab {padding:6px 9px;}
             QTableWidget, QTextEdit {background:#192127; alternate-background-color:#1e282f;
                 border:1px solid #344049; border-radius:6px; selection-background-color:#28534f;
                 selection-color:white; padding:5px;}
@@ -219,7 +271,21 @@ class Island(QWidget):
         self.history = table(["Month", "Made", "Used", "Dumped"])
         self.history.setAccessibleName("Completed month history")
         self.history.setSelectionMode(QAbstractItemView.NoSelection)
-        body.addWidget(self.history, 1, 1)
+        self.views = QTabBar()
+        self.views.setAccessibleName("Resource details")
+        for name in ("History", "Production", "Consumption"):
+            self.views.addTab(name)
+        self.breakdown = QTextEdit()
+        self.breakdown.setReadOnly(True)
+        self.breakdown.setAcceptDrops(False)
+        self.breakdown.setAccessibleName("Resource contributors")
+        self.breakdown.hide()
+        details = QVBoxLayout()
+        details.addWidget(self.views)
+        details.addWidget(self.history)
+        details.addWidget(self.breakdown)
+        body.addLayout(details, 1, 1)
+        self.views.currentChanged.connect(self.show_details)
         self.period = heading("", "muted")
         self.period.setWordWrap(True)
         layout.addWidget(self.period)
@@ -238,10 +304,10 @@ class Island(QWidget):
 
     def populate(self, data, source, refreshing):
         selected = self.selected_id() if refreshing else None
-        positions = (0, 0, 0)
+        positions = (0, 0, 0, 0)
         if refreshing:
             positions = self.pending_positions or tuple(
-                view.verticalScrollBar().value() for view in (self.alerts, self.products, self.history)
+                view.verticalScrollBar().value() for view in (self.alerts, self.products, self.history, self.breakdown)
             )
         # Validate and prepare the complete replacement before mutating visible widgets.
         messages, checks = findings(data)
@@ -253,7 +319,7 @@ class Island(QWidget):
         names = {p["id"]: p.get("name") or p["id"] for p in entries or []
                  if isinstance(p, dict) and isinstance(p.get("id"), str)}
         monthly = data["history_monthly"]["products"]
-        _, months = game_dates(data["game"]["date"], count=6)
+        current_date, months = game_dates(data["game"]["date"], count=6)
         months = [month for month in months if month != "—"]
         rows = []
         for key, values in stats.items():
@@ -267,6 +333,9 @@ class Island(QWidget):
                                      closed(history.get("produced"), 1), closed(history.get("consumed"), 1)]))
 
         self.months, self.monthly = months, monthly
+        self.last_sources = data.get("sources")
+        self.current_sources = data.get("sources_current")
+        self.current_date = current_date
         self.capture_label = source
         mode, _, details = source.partition("    •    ")
         self.mode.setText(mode)
@@ -304,8 +373,8 @@ class Island(QWidget):
             self.pending_positions = None
 
     def restore_positions(self, positions):
-        for view, position in zip((self.alerts, self.products, self.history), positions):
-            if view is not self.alerts:
+        for view, position in zip((self.alerts, self.products, self.history, self.breakdown), positions):
+            if isinstance(view, QTableWidget):
                 view.doItemsLayout()
             view.verticalScrollBar().setValue(position)
 
@@ -338,8 +407,10 @@ class Island(QWidget):
         self.history.setRowCount(0)
         if key is None:
             self.title.setText("No matching resources")
+            self.breakdown.clear()
             return
         self.title.setText(self.products.item(self.products.selectionModel().selectedRows()[0].row(), 0).text())
+        self.show_details()
         history = self.monthly.get(key)
         if not isinstance(history, dict):
             history = {}
@@ -348,3 +419,24 @@ class Island(QWidget):
             self.history.setItem(row, 0, QTableWidgetItem(month))
             for col, field in enumerate(("produced", "consumed", "dumped"), 1):
                 self.history.setItem(row, col, Quantity(closed(history.get(field), len(self.months) - row)))
+
+    def show_details(self):
+        index = self.views.currentIndex()
+        if index == 0:
+            self.breakdown.hide()
+            self.history.show()
+        else:
+            self.history.hide()
+            self.breakdown.show()
+        self.breakdown.clear()
+        key = self.selected_id()
+        if not index or key is None:
+            return
+        side = "produced" if index == 1 else "consumed"
+        history = self.monthly.get(key)
+        last = (source_section(self.last_sources, key, side, self.months[-1] + " · Complete",
+                               self.title.text(), dumped_for_period(history, "sources", side))
+                if self.months else "<p>No completed month yet.</p>")
+        current = source_section(self.current_sources, key, side, "Partial through " + self.current_date,
+                                 self.title.text(), dumped_for_period(history, "sources_current", side))
+        self.breakdown.setHtml(last + current)

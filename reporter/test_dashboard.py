@@ -115,6 +115,95 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(island.selected_id())
         self.assertEqual(island.history.rowCount(), 0)
 
+    def test_island_resource_views(self):
+        w = self.window
+        d = island_snapshot()
+        sources = d["sources"]
+        sources["names"] = {"r": "Smelt <ore>", "m": "Furnace"}
+        sources["products"]["Product_Copper"] = dict(
+            produced=dict(total=40, rows=[dict(recipe="r", machine="m", quantity=40)]),
+            consumed=dict(total=56, rows=[dict(type="Assembly", quantity=14)]))
+        d["sources_current"]["products"]["Product_Copper"] = dict(
+            produced=dict(total=0, rows=[]),
+            consumed=dict(total=7, rows=[dict(type="Wiring", quantity=7)]))
+        self.capture_live(d)
+        w.tabs.setCurrentIndex(1)
+        panel = w.island
+        panel.search.setText("Product_Copper")
+        self.assertTrue(panel.history.isVisible())
+        QTest.mouseClick(panel.views, Qt.LeftButton, pos=panel.views.tabRect(1).center())
+        self.assertTrue(panel.breakdown.isVisible())
+        text = panel.breakdown.toPlainText()
+        self.assertIn("Jan Y8", text)
+        self.assertIn("Smelt <ore>\nFurnace", text)
+        self.assertIn("100.0%", text)
+        self.assertIn("Partial through Feb 10, Year 8", text)
+        self.assertIn("Total 0", text)
+        panel.views.setCurrentIndex(2)
+        text = panel.breakdown.toPlainText()
+        self.assertIn("Rows sum to 14, reported 56", text)
+        self.assertNotIn("25.0%", text)
+        self.assertIn("Wiring", text)
+        self.assertNotIn("Furnace", text)
+        d["sources_current"]["products"].clear()
+        d["game"]["tick"] += 1
+        self.capture_live(d)
+        self.assertEqual(panel.selected_id(), "Product_Copper")
+        self.assertEqual(panel.views.currentIndex(), 2)
+        self.assertNotIn("Wiring", panel.breakdown.toPlainText())
+        self.assertIn("Assembly", panel.breakdown.toPlainText())
+        panel.search.setText("Coal")
+        self.assertNotIn("Assembly", panel.breakdown.toPlainText())
+        self.assertIn("Total unknown", panel.breakdown.toPlainText())
+        panel.search.setText("no matches")
+        self.assertEqual(panel.breakdown.toPlainText(), "")
+
+    def test_compact_recipe_labels_and_dumping(self):
+        d = island_snapshot()
+        recipe = "Copper + Coal → Plate + Slag + Exhaust"
+        for period in ("sources", "sources_current"):
+            src = d[period]
+            src["names"] = {"r": recipe, "m": "Press", "s": "Ore + Coal → Copper + Slag"}
+            src["products"]["Product_Copper"] = dict(
+                consumed=dict(total=10, rows=[dict(recipe="r", machine="m", quantity=14)]),
+                produced=dict(total=10, rows=[dict(recipe="s", machine="m", quantity=14)]))
+        d["history_monthly"]["products"]["Product_Copper"]["dumped"] = [4, 2]
+        self.capture_live(d)
+        self.window.tabs.setCurrentIndex(1)
+        panel = self.window.island
+        panel.search.setText("Product_Copper")
+        panel.views.setCurrentIndex(2)
+        text = panel.breakdown.toPlainText()
+        self.assertIn("→ Plate (Slag, Exhaust)", text)
+        self.assertNotIn("Copper + Coal", text)
+        self.assertIn("Press", text)
+        self.assertEqual(text.count("matches 4 dumped"), 1)
+        self.assertEqual(text.count("Check disposal or rounding"), 1)
+        self.assertNotIn("%", text)
+        self.assertEqual(panel.breakdown.document().find("Plate").charFormat().toolTip(), recipe)
+        panel.views.setCurrentIndex(1)
+        self.assertIn("Ore + Coal →", panel.breakdown.toPlainText())
+        self.assertNotIn("matches 4 dumped", panel.breakdown.toPlainText())
+
+    def test_archive_attribution_and_first_month(self):
+        d = data()
+        for entry in d.values():
+            entry["date"] = "1-1-5"
+        d["sources_current"]["products"]["i"]["consumed"]["rows"].append(dict(type="fuel", quantity=3))
+        path = self.path.with_name("first.zip")
+        coi.archive(d, path)
+        self.window.load(path)
+        self.window.tabs.setCurrentIndex(1)
+        panel = self.window.island
+        panel.views.setCurrentIndex(2)
+        text = panel.breakdown.toPlainText()
+        self.assertIn("No completed month", text)
+        self.assertNotIn("Rows sum", text)
+        self.assertEqual(text.count("50.0%"), 2)
+        panel.views.setCurrentIndex(0)
+        self.assertTrue(panel.history.isVisible())
+        self.assertFalse(panel.breakdown.isVisible())
+
     def test_island_layout_and_readable_findings(self):
         w = self.window
         self.capture_live(island_snapshot())
@@ -210,6 +299,7 @@ class DashboardTests(unittest.TestCase):
             self.assertGreater(bar.maximum(), 0)
             bar.setValue(bar.maximum())
         positions = [bar.value() for bar in bars]
+        height = w.height()
         self.capture_live(island_snapshot())
         self.assertEqual([bar.value() for bar in bars], positions)
 
@@ -218,6 +308,7 @@ class DashboardTests(unittest.TestCase):
         self.capture_live(island_snapshot())
         w.tabs.setCurrentIndex(1)
         self.app.processEvents()
+        self.assertEqual(w.height(), height)
         self.assertEqual([bar.value() for bar in bars], positions)
 
     def test_island_search_ignores_id_prefix(self):

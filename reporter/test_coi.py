@@ -48,6 +48,31 @@ class Tests(unittest.TestCase):
         d["sources"]["products"]["i"]["consumed"]["rows"].append(dict(type="fuel",quantity=3))
         self.assertEqual(coi.render(d,"product",["iron"]).count("50.0%"),2)
         self.assertIn("made 10.0",s)
+    def test_detail_dumping_explanation(self):
+        d = data()
+        for period in ("sources", "sources_current"):
+            d[period]["products"]["i"]["consumed"]["total"] = 1
+        history = d["history_monthly"]["products"]["i"]
+        history["dumped"] = [0, 2]
+        text = coi.render(d, "product", ["iron"])
+        self.assertEqual(text.count("matches 2 dumped"), 1)
+        self.assertEqual(text.count("Check disposal or rounding"), 1)
+        del history["dumped"]
+        self.assertEqual(coi.render(d, "product", ["iron"]).count("Check disposal or rounding"), 2)
+
+    def test_attribution_evidence(self):
+        group = dict(total=4, rows=[dict(recipe="r", machine="m", entity="e", quantity=3),
+                                    dict(type="fuel", quantity=1)])
+        result = coi.attribution(group, {"r": "Assembly", "m": "Workshop"})
+        self.assertEqual(result.rows, [("Assembly / Workshop / e", 3, "75.0%"), ("fuel", 1, "25.0%")])
+        self.assertEqual(coi.attribution(dict(total=0, rows=[]), {}).total, 0)
+        self.assertIsNone(coi.attribution(None, {}).total)
+        for missing in (None, -1, "3", False):
+            group["rows"][0]["quantity"] = missing
+            result = coi.attribution(group, {})
+            self.assertIn("Shares omitted", result.warning)
+            self.assertEqual([row[2] for row in result.rows], ["-", "-"])
+
     def test_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             db=Path(tmp)/"test.db"

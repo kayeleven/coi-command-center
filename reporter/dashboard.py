@@ -196,9 +196,12 @@ class Dashboard(QWidget):
         self.welcome()
 
     def switch_view(self, index):
-        self.scroll.setVisible(index == 0)
-        self.island.setVisible(index == 1)
-        self.changes.setVisible(index == 2)
+        # Hide the outgoing page first so Qt never sizes the window for two pages.
+        pages = (self.scroll, self.island, self.changes)
+        for page in pages:
+            if page is not pages[index]:
+                page.hide()
+        pages[index].show()
         self.copy.setToolTip(("Copy the Maintenance investigation",
                               "Copy the capture label and Island inspection priorities",
                               "Copy the live comparison")[index])

@@ -17,9 +17,19 @@ Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-clic
 
 Select **Island** after loading an archive or a live capture. Inspect the reporter's ranked findings, search for a product by name or ID, and click column headers to sort. **Copy report** copies the capture label and inspection list.
 
-The resource list includes inactive products with statistics. Catalog entries without statistics are excluded. Select a row to compare production, consumption and dumping across up to six completed game months. Missing readings appear as unknown. Some older archives lack disposal history. Live refresh retains your tab, search and selected product when available.
+The resource list includes inactive products with statistics. Catalog entries without statistics are excluded. Select a row and choose **History** to compare production, consumption and dumping across up to six completed game months. Missing readings appear as unknown. Some older archives lack disposal history. Live refresh retains your tab, detail view, search and selected product when available.
 
 ![Island explorer with synthetic data](docs/island.png)
+
+### Investigate a resource
+
+On **Island**, choose **Production** or **Consumption** beside History. Select a resource to see which recipes, machines or other contributors the game recorded for the last completed month and the current partial month. Switch products to compare them in the same view. Both live readings and saved ZIPs use the source reports in that capture.
+
+For a recipe that names the selected product, **Consumption** shows the outputs and **Production** shows the inputs. Hover over the recipe for the full equation. Outputs keep the game's order. Bold marks the first output, which may be one of several useful products. The smaller label identifies the machine type. The API groups activity by type and cannot tell you how many individual machines or vehicles contributed.
+
+Each share is a contributor’s quantity divided by the reported total for that period. When quantities are incomplete or their sum differs from the total, the panel explains why shares are omitted. For consumption, the panel flags an exact match between the excess and the recorded dumping for that period. A dash means no share can be calculated. Missing attribution is unknown. A reported zero remains zero. The records do not establish delivery to a specific building or whether a machine is running now.
+
+![Consumption by contributor for two periods using synthetic data](docs/consumption.png)
 
 ### Compare live captures
 

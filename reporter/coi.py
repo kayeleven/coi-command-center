@@ -10,9 +10,12 @@ import subprocess
 import sys
 import zipfile
 import zlib
+from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 from statistics import mean
+from typing import Optional
 from urllib.request import urlopen
 
 HOME = Path(os.getenv("LOCALAPPDATA", Path.home())) / "COI-Reports"
@@ -245,6 +248,60 @@ def table(rows, full=False):
     return lines
 
 
+@dataclass
+class Attribution:
+    total: Optional[float]
+    rows: list
+    warning: str
+
+
+def dumped_for_period(history, period, side):
+    if side != "consumed" or not isinstance(history, dict):
+        return None
+    series = history.get("dumped")
+    offset = 2 if period == "sources" else 1
+    if isinstance(series, list) and len(series) >= offset:
+        value = series[-offset]
+        if type(value) in (int, float) and value > 0:
+            return value
+
+
+def attribution(group, names, dumped=None):
+    """Only assign shares when all contributors reconcile to the reported source total."""
+    def amount(value):
+        if (type(value) is int or (type(value) is float and isfinite(value))) and value >= 0:
+            return value
+
+    if not isinstance(group, dict):
+        return Attribution(None, [], "No attribution data for this period.")
+    total = amount(group.get("total"))
+    names = names if isinstance(names, dict) else {}
+    entries = group.get("rows")
+    if not isinstance(entries, list):
+        return Attribution(total, [], "Contributor rows unavailable. Shares omitted.")
+    contributors = []
+    for row in entries:
+        row = row if isinstance(row, dict) else {}
+        ids = (row.get(field) for field in ("recipe", "machine", "entity"))
+        labels = [str(names.get(key) or key) for key in ids if isinstance(key, str) and key]
+        label = " / ".join(labels) or str(row.get("type") or "Unknown contributor")
+        contributors.append((label, amount(row.get("quantity"))))
+    warning = ""
+    if total is None or any(n is None for _, n in contributors):
+        warning = "Incomplete quantities. Shares omitted."
+    else:
+        attributed = sum(n for _, n in contributors)
+        if attributed != total:
+            warning = f"Rows sum to {attributed}, reported {total}. "
+            if dumped is not None and attributed - total == dumped:
+                warning += f"The difference matches {dumped} dumped this period. Shares omitted."
+            else:
+                warning += "Shares omitted. Check disposal or rounding."
+    rows = [(label, n, f"{n / total:.1%}" if total and not warning else "-")
+            for label, n in contributors]
+    return Attribution(total, rows, warning)
+
+
 def detail(d, r, graph):
     lines = ["", *table([r], True)]
     if int(d["game"]["date"].split("-")[0]) > 1:
@@ -275,22 +332,13 @@ def detail(d, r, graph):
     for k in ("sources", "sources_current"):
         src = d[k]
         for side, group in src["products"].get(r["id"], {}).items():
-            total = group["total"]
-            lines.append(f"{src['period']} {side} = {total}")
-            attributed = sum(row["quantity"] for row in group["rows"])
-            if attributed != total:
-                lines.append(f"  Rows sum to {attributed}, reported {total}. Shares omitted. Check disposal or rounding.")
-            for row in group["rows"]:
-                labels = [
-                    str(src["names"].get(row[t], row[t]))
-                    for t in ("recipe", "machine", "entity")
-                    if row.get(t)
-                ]
-                n = row["quantity"]
-                share = f"{n / total:.1%}" if total and attributed == total else "-"
-                lines.append(
-                    f"  {n} ({share}) " + (" / ".join(labels) or str(row["type"]))
-                )
+            dumped = dumped_for_period(r["history"], k, side)
+            result = attribution(group, src.get("names"), dumped)
+            lines.append(f"{src['period']} {side} = {result.total if result.total is not None else 'unknown'}")
+            if result.warning:
+                lines.append("  " + result.warning)
+            for label, quantity, share in result.rows:
+                lines.append(f"  {quantity if quantity is not None else 'unknown'} ({share}) " + label)
     return lines
 
 
