@@ -13,6 +13,14 @@ The first question is whether the island can deliver a service. Consider a playe
 
 If an old snapshot lacks the maintenance series, report **unknown**. If the player provides no reserve reading, leave it unknown too. Neither gap justifies diagnosing a broken route. The [offline report](../README.md#offline-maintenance-check) implements this first investigation.
 
+## Interpreting service history
+
+For maintenance, settlement and fuel use, look back up to twelve **completed** game months. Flag a sustained gap when at least six of those months recorded positive use and the most recent three each recorded exactly zero. The three idle months are inside the twelve-month window. A missing value interrupts the evidence for a gap. Ignore the current partial month even when it already shows activity.
+
+The dashboard and CLI show the latest three completed months in chronological order. Short histories are padded with unknowns on the left. The last column matches the maintenance figure in Material Flow. An isolated zero can reflect intermittent demand.
+
+A reserve observation describes the capture date. At zero, check the maintenance buildings and input buffers immediately. A full reserve can explain reduced demand. Without a reading, verify the reserve in game. A sustained gap warrants inspecting demand and deliveries but cannot identify a failed route.
+
 ## Decisions for future features
 
 - **Preserve the evidence.** Keep live collection read-only and retain ZIP replay, including older formats. Identify the capture, game date, tick and period behind each result. Keep player observations dated and separate from API readings.

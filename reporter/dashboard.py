@@ -381,6 +381,18 @@ class Dashboard(QWidget):
             for i, number in enumerate([item.stored, item.total, item.produced,
                                         item.consumed, item.maintenance], 2):
                 grid.addWidget(label(show(number), "value"), row * 2 + 1, i, Qt.AlignRight)
+        history = QGridLayout()
+        history.setColumnStretch(0, 1)
+        history.setHorizontalSpacing(24)
+        history.setVerticalSpacing(6)
+        history.addWidget(label("MAINTENANCE USE", "amber"), 0, 0)
+        for col, month in enumerate(report.months, 1):
+            history.addWidget(label(month, "muted"), 0, col, Qt.AlignRight)
+        for row, item in enumerate(report.inputs, 1):
+            history.addWidget(label(item.name), row, 0)
+            for col, value in enumerate(item.usage.recent, 1):
+                history.addWidget(label(show(value), "value"), row, col, Qt.AlignRight)
+        supply.addLayout(history)
         supply.addStretch()
         supply.addWidget(label("Maint. shows the portion used for maintenance. " + ACCESS, "muted", True))
         checks_frame, checks = card()

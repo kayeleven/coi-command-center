@@ -31,7 +31,7 @@ def snapshot(legacy=False):
         d["stats"]["products"][key] = dict(quantity=quantity, stored=stored)
         flows = dict(produced=[made, 99], consumed=[used, 99])
         if not legacy:
-            flows["consumedByMaintenance"] = [maintenance, 99]
+            flows["consumedByMaintenance"] = [12, 6, maintenance, 99]
         d["history_monthly"]["products"][key] = flows
     return d
 
@@ -263,6 +263,20 @@ class DashboardTests(unittest.TestCase):
                 if path is None or not line.wordWrap():
                     self.assertGreaterEqual(line.width(), line.sizeHint().width(), line.text())
                     self.assertGreaterEqual(line.height(), line.sizeHint().height(), line.text())
+
+    def test_maintenance_history_matches_copy(self):
+        w = self.window
+        current = snapshot()
+        current["history_monthly"]["products"]["Product_Electronics"]["consumedByMaintenance"] = (
+            [3] * 6 + [0, 0, 0, 99])
+        self.capture_live(current)
+        self.assertIn("3 completed months", w.notes.text())
+        labels = [x.text() for x in w.findChildren(QLabel)]
+        for month in ("3-01", "3-02", "3-03"):
+            self.assertIn(month, labels)
+        w.copy.click()
+        self.assertIn("Electronics | 0 | 0 | 0", self.app.clipboard().text())
+        self.assertIn("Mechanical parts | 12 | 6 | 0", self.app.clipboard().text())
 
     def test_switch_to_legacy(self):
         w = self.window
