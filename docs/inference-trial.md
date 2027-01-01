@@ -1,0 +1,16 @@
+# Local inference trial
+
+Use **Inference Trial.cmd** on Windows with Python 3.9+ to measure an initial request and a follow-up while playing or paused. The trial sends two synthetic questions to a temporary loopback server. It never connects to the game or reads your captures. It shuts down its server after the measurements. The dashboard runs independently.
+
+1. Place a compatible [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) Windows build and its dependencies in `local/llama/` or put `llama-server.exe` on PATH. Use a build permitted by Windows Code Integrity.
+2. Put one instruction model GGUF in its own folder. Include all parts for a split model. An optional matching `mmproj*.gguf` in the same folder includes vision projector loading costs. The trial uses text only.
+3. Save the absolute model folder path as one line without quotes in `local/model-dir.txt` under the repository root. Both local directories and weights are excluded from Git.
+4. Double-click **Inference Trial.cmd**. For custom paths or a smaller context, run from the repository root in PowerShell with the Python launcher.
+
+```powershell
+py -3 reporter/inference_trial.py --server C:\Tools\llama\llama-server.exe --model-dir D:\Models\Gemma --context 16384
+```
+
+The command-line model directory takes precedence over `COI_MODEL_DIR`, then the local file. Default requested context is 32,768 tokens in one slot. The trial reports the server's actual slot size minus each request's prompt usage and a 1,024-token reply allowance. This estimates space for additional input with the sample prompt. It does not establish reliable recall at that length or the maximum that fits in VRAM. The sample declares a tool with calls disabled. No tools execute.
+
+Startup includes process creation, model loading and readiness polling. OS file caches may already be warm. TTFT measures request to first streamed text or reasoning, excluding role-only events. Visible latency excludes reasoning. Launch to first output includes startup and the slot query. Compare the warm follow-up with the initial request bearing in mind the prompts differ. Check whether the answer remembers the district was uncommissioned.

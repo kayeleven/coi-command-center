@@ -2,6 +2,10 @@
 
 COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data, how the dashboard works and what the planned local assistant should do.
 
+## Local inference trial (optional)
+
+[Measure a local llama-server session](docs/inference-trial.md) with synthetic data using **Inference Trial.cmd**. This standalone experiment runs separately from the dashboard.
+
 ## Start Command Center on Windows
 
 Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-click **Command Center.cmd** in the project root. First launch creates a local `.venv` and downloads PySide6 Essentials from PyPI. Once installed, the dashboard runs offline.
