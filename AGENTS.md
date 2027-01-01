@@ -15,7 +15,8 @@
 
 ## Claude review and maintainer decisions
 
-- Include a Claude review when the PR is ready. If the maintainer has already arranged a pass, use it. Otherwise coordinate the review in chat. Do not send private material to a reviewer.
+- Codex has standing permission to request Claude review through the local mailbox without asking again. Once CI passes for the current PR head, send one request for a review-ready PR or a focused recheck of pushed fixes. Include the PR number, commit SHA and review scope. Do not send private material.
+- Skip the request if the maintainer already arranged a pass or a request was sent for that commit. If the mailbox is unavailable, coordinate in chat. This permission covers local review requests only.
 - Read the review summary, inline threads and PR discussion. Check each claim independently against the code, tests, acceptance criteria and product goals. Distinguish the reported problem from the proposed remedy.
 - Bring each finding to the maintainer in chat with a link, evidence and a recommended disposition. Leave decisions here with the maintainer and Codex. A reviewer suggestion alone does not authorize a change or resolve a thread.
 - After agreement, **fix now** with verification, **defer** to a linked issue with acceptance criteria, or **dispute** with a concrete explanation. A narrower fix can address a valid concern. If evidence is missing, keep the question open.
