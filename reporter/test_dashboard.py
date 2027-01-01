@@ -50,6 +50,83 @@ class DashboardTests(unittest.TestCase):
         self.addCleanup(self.window.close)
         self.window.show()
 
+    def wait_for_live(self):
+        for _ in range(150):
+            QTest.qWait(20)
+            if not self.window.poll.isActive():
+                return
+        self.fail("Live request did not finish")
+
+    def capture_live(self, data):
+        with patch("dashboard.capture", return_value=data) as collect:
+            self.window.live.click()
+            self.wait_for_live()
+            collect.assert_called_once_with()
+
+    def test_live_refresh_identity_and_age(self):
+        w = self.window
+        current = snapshot()
+        current["game"]["isPaused"] = True
+        self.capture_live(current)
+        self.assertIn("Refresh", w.live.text())
+        self.assertTrue(any("Paused at capture" in x.text() for x in w.findChildren(QLabel)))
+        with patch("dashboard.monotonic", return_value=w.captured_at + 75):
+            w.update_age()
+            self.assertEqual(w.age.text(), "Captured 1m 15s ago")
+        w.reading.setText("0")
+        self.capture_live(snapshot())
+        self.assertEqual(w.report.reserve, 0)
+        for key, value in [("tick", 11), ("sessionId", "B"), ("gameId", "2")]:
+            updated = snapshot()
+            updated["game"] = dict(w.data["game"], **{key: value})
+            w.reading.setText("35")
+            self.capture_live(updated)
+            self.assertIsNone(w.report.reserve)
+        w.load(self.path)
+        self.assertFalse(w.clock.isActive())
+        w.reading.setText("44")
+        self.capture_live(snapshot())
+        self.assertIsNone(w.report.reserve)
+
+    def test_live_failure_preserves_view_and_allows_retry(self):
+        w = self.window
+        self.capture_live(snapshot())
+        w.reading.setText("22")
+        previous = w.captured_at
+        with patch("dashboard.capture", side_effect=OSError("offline")):
+            w.live.click()
+            self.wait_for_live()
+        self.assertIn("web_api_start", w.error.text())
+        self.assertIn("Previous snapshot", w.error.text())
+        self.assertEqual(w.captured_at, previous)
+        self.assertEqual(w.report.reserve, 22)
+        self.capture_live(snapshot())
+        self.assertTrue(w.error.isHidden())
+
+    def test_archive_wins_over_slow_live_result(self):
+        from threading import Event
+        release = Event()
+        w = self.window
+
+        def slow():
+            release.wait(2)
+            return snapshot()
+
+        with patch("dashboard.capture", side_effect=lambda *args: coi.capture(*args) if args else slow()) as collect:
+            w.live.click()
+            try:
+                self.assertFalse(w.live.isEnabled())
+                w.request_live()
+                w.load(self.path)
+                w.reading.setText("19")
+            finally:
+                release.set()
+            self.wait_for_live()
+            self.assertEqual(collect.call_count, 2)
+        self.assertIsNone(w.captured_at)
+        self.assertEqual(w.report.reserve, 19)
+        self.assertTrue(w.error.isHidden())
+
     def test_open_observe_and_copy(self):
         w = self.window
         with patch("dashboard.QFileDialog.getOpenFileName", return_value=(str(self.path), "")):
