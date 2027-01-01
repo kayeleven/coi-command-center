@@ -1,6 +1,8 @@
 """COI material accounting and evidence-based inspection suggestions."""
 from collections import defaultdict
 from statistics import mean
+from dataclasses import dataclass
+from typing import Optional
 
 FLOWS = (
     "produced producedByBuildings producedByMining producedByRecycling "
@@ -8,6 +10,23 @@ FLOWS = (
     "consumed consumedByConstruction consumedByMaintenance consumedBySettlements "
     "consumedByResearch consumedByFarms consumedByExport consumedAsFuel dumped"
 ).split()
+
+
+@dataclass(frozen=True)
+class ServiceUse:
+    recent: tuple[Optional[float], ...]
+    active_months: int
+
+    @property
+    def sustained_gap(self):
+        return self.active_months >= 6 and self.recent == (0, 0, 0)
+
+
+def service_use(series):
+    """Use the last 12 closed months. Missing samples never establish inactivity."""
+    closed = (series or [])[:-1][-12:]
+    recent = ((None,) * 3 + tuple(closed))[-3:]
+    return ServiceUse(recent, sum(n is not None and n > 0 for n in closed))
 
 
 def day_number(date):
@@ -137,9 +156,8 @@ def diagnostics(rows, graph, full=False):
             if field in s and any(s[field]):
                 critical = True
                 systems[label + " qty/use"].append(f"{name} {q}/{s[field][1]}")
-                past = h.get(field, [])[:-1]
-                if past and sum(x > 0 for x in past[-12:]) >= 6 and not any(past[-3:]):
-                    add(2, f"Observed | {label} use of {name} absent for 3 months. Check demand and delivery.")
+            if service_use(h.get(field)).sustained_gap:
+                add(2, f"Observed | {label} use of {name} absent for 3 months. Check demand and delivery.")
         if i == "Product_Water" and "consumedByFarms" in s:
             farm = sum(n for (period, key, side, item), n in graph.activity.items()
                        if period == "sources" and side == "produced" and item == i

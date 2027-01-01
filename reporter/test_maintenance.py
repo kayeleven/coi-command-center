@@ -51,11 +51,54 @@ class MaintenanceTests(unittest.TestCase):
         self.history["Product_MechanicalParts"] = dict(consumedByMaintenance=[3, 0])
         for reserve in (0, 100):
             report = investigate(self.data, reserve)
-            self.assertIn("No maintenance use in 26-06: Electronics. One idle month", report)
+            self.assertIn("No maintenance use in 26-06: Electronics.", report)
             self.assertIn("intermittent demand", report)
         report = investigate(self.data, 100)
         self.assertIn("full reserve", report)
         self.assertNotIn("Check demand and deliveries", report)
+
+    def test_missing_history_and_one_measured_zero(self):
+        self.assertNotIn("No maintenance use", investigate(self.data))
+        self.history["Product_Electronics"] = dict(consumedByMaintenance=[0, 77])
+        report = investigate(self.data)
+        self.assertIn("No maintenance use in 26-06: Electronics.", report)
+        self.assertIn("Mechanical parts | unknown | unknown | unknown", report)
+        self.assertIn("Electronics | unknown | unknown | 0", report)
+
+    def test_closed_history_crosses_year(self):
+        self.data["game"]["date"] = "26-2-1"
+        self.history["Product_Electronics"] = dict(consumedByMaintenance=[1, 0, 8, 99])
+        report = investigate(self.data)
+        self.assertIn("25-11 | 25-12 | 26-01", report)
+        self.assertIn("Electronics | 1 | 0 | 8", report)
+
+    def test_gap_threshold_and_reserve_context(self):
+        key = "Product_Electronics"
+        self.history[key] = dict(consumedByMaintenance=[4] * 6 + [0, 0, 0, 15])
+        for reserve, advice in [(0, "Reserve depleted"), (None, "Check the maintenance reserve"),
+                                (100, "full reserve"), (42, "Check maintenance demand")]:
+            report = investigate(self.data, reserve)
+            self.assertIn("no maintenance use for 3 completed months", report)
+            self.assertIn(advice, report)
+        self.assertNotIn("Check demand and deliveries", investigate(self.data, 100))
+
+    def test_alert_and_report_agree(self):
+        from diagnostics import Processes, diagnostics
+        for closed, expected in [
+            ([1] * 6 + [0, 0, 0], True),
+            ([1] * 5 + [0, 0, 0], False),
+            ([1] * 6 + [0, None, 0], False),
+            ([1] * 6 + [0, 0], False),
+            ([1] * 6 + [0] * 7, False),  # First positive is outside the 12-month window.
+        ]:
+            with self.subTest(closed=closed):
+                d = data()
+                series = closed + [5]
+                d["history_monthly"]["products"]["i"]["consumedByMaintenance"] = series
+                alerts = diagnostics(list(coi.metrics(d)), Processes(d), full=True)
+                self.assertEqual(any("Maintenance use of Iron absent" in a for a in alerts), expected)
+                self.history["Product_Electronics"] = dict(consumedByMaintenance=series)
+                self.assertEqual("no maintenance use for 3 completed months" in investigate(self.data), expected)
 
     def test_copper_context(self):
         self.history["Product_Copper"] = dict(produced=[0, 9], consumed=[3, 0])

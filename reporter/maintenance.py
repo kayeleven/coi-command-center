@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from coi import capture
+from diagnostics import ServiceUse, service_use
 
 
 @dataclass(frozen=True)
@@ -15,18 +16,26 @@ class Material:
     stored: Optional[float]
     produced: Optional[float]
     consumed: Optional[float]
-    maintenance: Optional[float]
+    usage: ServiceUse
+
+    @property
+    def maintenance(self):
+        return self.usage.recent[-1]
 
 
 @dataclass(frozen=True)
 class Report:
     date: str
     tick: int
-    period: str
+    months: tuple[str, ...]
     reserve: Optional[float]
     inputs: tuple[Material, ...]
     copper: Material
     guidance: tuple[str, ...]
+
+    @property
+    def period(self):
+        return self.months[-1]
 
 
 def show(value):
@@ -48,15 +57,19 @@ def analyze(data, reserve=None):
             return series[-2] if len(series) >= 2 else None
 
         return Material(name, inventory.get("quantity"), inventory.get("stored"),
-                        previous("produced"), previous("consumed"), previous("consumedByMaintenance"))
+                        previous("produced"), previous("consumed"),
+                        service_use(monthly.get(product, {}).get("consumedByMaintenance")))
 
     year, month, _ = map(int, game["date"].split("-"))
-    period = f"{year - 1}-12" if month == 1 else f"{year}-{month - 1:02d}"
+    current = 12 * year + month - 1
+    months = tuple(f"{index // 12}-{index % 12 + 1:02d}" for index in range(current - 3, current))
+    period = months[-1]
     inputs = (material("Product_Electronics", "Electronics"),
               material("Product_MechanicalParts", "Mechanical parts"))
     copper = material("Product_Copper", "Copper")
     empty = [item.name for item in inputs if item.total == 0]
-    unused = [item.name for item in inputs if item.maintenance == 0]
+    gaps = [item for item in inputs if item.usage.sustained_gap]
+    unused = [item.name for item in inputs if item.maintenance == 0 and not item.usage.sustained_gap]
     stock, made, consumed = copper.total, copper.produced, copper.consumed
     lines = []
     for label in empty:
@@ -65,13 +78,19 @@ def analyze(data, reserve=None):
         lines.append("Reserve depleted. Check maintenance building status and input buffers.")
     elif reserve is None:
         lines.append("Check the maintenance reserve in game. Inventory alone cannot establish service health.")
+    for item in gaps:
+        lines.append(f"{item.name}: no maintenance use for 3 completed months after use in "
+                     f"{item.usage.active_months} of the last 12 completed months.")
     if unused:
         lines.append(f"No maintenance use in {period}: {', '.join(unused)}. "
-                     "One idle month can reflect intermittent demand.")
+                     "Idle months can reflect intermittent demand.")
+    if gaps or unused:
         if reserve == 0:
             lines.append("Check demand and deliveries. Current stock may have arrived later.")
         elif reserve == 100:
             lines.append("A full reserve is consistent with low demand.")
+        elif gaps:
+            lines.append("Check maintenance demand and deliveries before assuming a supply failure.")
 
     if made == 0:
         if stock == 0:
@@ -82,7 +101,7 @@ def analyze(data, reserve=None):
             lines.append("Copper was consumed without production. Stock remains. Check replenishment if use continues.")
         else:
             lines.append("Copper remains in stock with no recorded use last month.")
-    return Report(game["date"], game["tick"], period, reserve, inputs, copper, tuple(lines))
+    return Report(game["date"], game["tick"], months, reserve, inputs, copper, tuple(lines))
 
 
 ACCESS = "Depot access and delivery to maintenance buildings are unknown."
@@ -102,6 +121,9 @@ def render(report, *, live=False):
     copper = report.copper
     lines.append(f"Copper: {show(copper.total)} island total | {show(copper.produced)} produced, "
                  f"{show(copper.consumed)} consumed")
+    lines.append("Maintenance use by completed month | " + " | ".join(report.months))
+    for item in report.inputs:
+        lines.append(item.name + " | " + " | ".join(show(n) for n in item.usage.recent))
     lines.extend((ACCESS, *report.guidance, LIMIT))
     return "\n".join(lines)
 
