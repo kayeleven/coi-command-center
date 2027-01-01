@@ -41,6 +41,16 @@ Repeated reads at the same tick keep the prior comparison point. Failed reads an
 
 ![Changes between two synthetic live captures](docs/changes.png)
 
+### Monitor the running island
+
+Start with **Capture live**. In the **Auto refresh off** menu beside the tabs, choose **Every 15 seconds**, **Every 30 seconds** or **Every 60 seconds**. Each wait starts when the previous read finishes. **F5** requests an earlier read when idle. Only one capture runs at a time. A failed read leaves the previous view in place and schedules a retry. Automatic reads wait while you adjust the maintenance reserve. As with manual reads, the reserve applies only to the observed capture.
+
+A dated **Inspection changes** banner shows the latest group of new and no-longer-listed findings. Choose **Details** to read them without leaving your tab. **Dismiss** clears the notice. A quiet refresh keeps the last notice available, even after the Changes tab moves on. A newer group replaces it. Inspect the current Island list before acting on an older notice.
+
+Monitoring keeps checking while the game is paused. Another read of the same tick cannot raise a fresh notice. The same evidence checks as **Changes** apply. Loading another save or moving backwards in time clears the notice. Select **Auto refresh off** to stop. Opening a ZIP or closing the window also stops monitoring. Notices are silent, in-app only and kept in memory.
+
+![Live monitoring with a synthetic inspection notice](docs/monitoring.png)
+
 ### Windows setup details
 
 The launcher checks for 64-bit Python in order of preference (3.12, 3.11, 3.13, 3.10, 3.9). If an existing `.venv` is incompatible or incomplete, close the app, rename that directory to an unused name such as `.venv-backup` and run the launcher again. The launcher leaves the old environment intact.

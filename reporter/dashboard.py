@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from coi import capture
 from changes import Changes
 from island import Island
+from monitor import Notice, RefreshControl
 from maintenance import ACCESS, LIMIT, analyze, render, show
 
 STYLE = """
@@ -34,6 +35,9 @@ QTabBar::tab:selected { color:#ffbb54; border-bottom:2px solid #ffbb54; }
 QLabel#error { color:#ffad97; }
 QPushButton, QLineEdit { background:#253039; border:1px solid #43515c;
     border-radius:6px; padding:8px 14px; font-weight:600; }
+QComboBox { background:#253039; border:1px solid #43515c; padding:5px 9px; border-radius:5px; }
+QComboBox:focus { border-color:#819ca8; }
+QComboBox QAbstractItemView { background:#192127; selection-background-color:#28534f; }
 QPushButton:hover { background:#33404c; }
 QPushButton#open { background:#ffbb54; color:#171b1f; border:none; padding:10px 20px; }
 QPushButton#open:hover { background:#ffd08a; }
@@ -149,6 +153,10 @@ class Dashboard(QWidget):
         self.clock.timeout.connect(self.update_age)
         self.discard_pending = False
         self.live_queued = False
+        self.automatic = False
+        self.edit_guard = QTimer(self)
+        self.edit_guard.setSingleShot(True)
+        self.edit_guard.setInterval(3000)
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 18, 24, 18)
         header = QHBoxLayout()
@@ -180,7 +188,20 @@ class Dashboard(QWidget):
         self.tabs.addTab("Changes")
         self.tabs.setExpanding(False)
         self.tabs.hide()
-        root.addWidget(self.tabs)
+        navigation = QHBoxLayout()
+        navigation.addWidget(self.tabs)
+        navigation.addStretch()
+        self.monitor_status = label("", "live")
+        self.monitor_status.hide()
+        navigation.addWidget(self.monitor_status)
+        self.monitor = RefreshControl()
+        self.monitor.hide()
+        self.monitor.currentIndexChanged.connect(self.change_interval)
+        self.monitor.timer.timeout.connect(self.auto_refresh)
+        navigation.addWidget(self.monitor)
+        root.addLayout(navigation)
+        self.notice = Notice()
+        root.addWidget(self.notice)
         self.island = Island()
         self.island.setMinimumWidth(890)
         self.island.hide()
@@ -250,13 +271,54 @@ class Dashboard(QWidget):
         self.load(Path(event.mimeData().urls()[0].toLocalFile()))
         event.acceptProposedAction()
 
-    def request_live(self):
+    def change_interval(self):
+        if not self.monitor.currentData():
+            self.notice.clear()
+            if self.poll.isActive() and self.automatic:
+                self.discard_pending = True
+        self.schedule_refresh()
+
+    def schedule_refresh(self):
+        timer = self.monitor.timer
+        timer.stop()
+        seconds = self.monitor.currentData()
+        active = bool(seconds and self.captured_at is not None)
+        self.monitor_status.setVisible(active)
+        if active and not self.poll.isActive():
+            self.monitor_status.setText("RETRY SCHEDULED" if not self.error.isHidden() else "MONITORING")
+            timer.start(seconds * 1000)
+
+    def editing_reserve(self):
+        return self.edit_guard.isActive() or self.minus.isDown() or self.plus.isDown()
+
+    def auto_refresh(self):
+        if not self.monitor.currentData() or self.captured_at is None or self.poll.isActive():
+            return
+        if self.editing_reserve():
+            self.monitor_status.setText("EDITING RESERVE")
+            self.monitor.timer.start(3000)
+            return
+        self.request_live(automatic=True)
+
+    def closeEvent(self, event):
+        self.monitor.setCurrentIndex(0)
+        self.clock.stop()
+        self.edit_guard.stop()
+        self.poll.stop()
+        self.live_queued = False
+        self.discard_pending = True
+        super().closeEvent(event)
+
+    def request_live(self, *, automatic=False):
         if self.poll.isActive():
             if self.discard_pending:
                 self.live_queued = True
                 self.live.setEnabled(False)
                 self.live.setText("Queued…")
             return
+        self.monitor.timer.stop()
+        self.automatic = automatic
+        self.monitor_status.setText("READING")
         self.live.setEnabled(False)
         self.live.setText("Capturing…")
         self.discard_pending = False
@@ -274,6 +336,9 @@ class Dashboard(QWidget):
             self.request_live()
             return
         self.live.setEnabled(True)
+        # An edit can start after the background request has already left.
+        if not self.discard_pending and self.automatic and error is None and self.editing_reserve():
+            self.discard_pending = True
         if not self.discard_pending:
             if error is None:
                 try:
@@ -284,6 +349,7 @@ class Dashboard(QWidget):
                 self.show_failure(f"Live capture failed: {error}. Check web_api_start in the game "
                                   "console, pause the game and retry with F5.")
         self.live.setText("Refresh live" if self.captured_at is not None else "Capture live")
+        self.schedule_refresh()
 
     def update_age(self):
         seconds = max(0, (monotonic_ns() - self.captured_at) // 1_000_000_000)
@@ -299,6 +365,7 @@ class Dashboard(QWidget):
         self.error.show()
 
     def load(self, path):
+        self.monitor.setCurrentIndex(0)
         # Selecting an archive supersedes any pending request, even if the ZIP fails.
         self.discard_pending = True
         self.live_queued = False
@@ -319,13 +386,24 @@ class Dashboard(QWidget):
         position = self.scroll.verticalScrollBar().value() if refreshing else 0
         keep = refreshing and same_capture(self.data["game"], game)
         previous = self.reading.text() if keep else ""
+        restore_focus = refreshing and self.focusWidget() is self.reading
+        if restore_focus and keep:
+            cursor = self.reading.cursorPosition()
+            anchor = self.reading.selectionStart()
+            if anchor == cursor:
+                anchor = self.reading.selectionEnd()
         report = analyze(data)
         heading = f"{source}    •    Game date  {report.date}"
         if not live:
             heading += f"    •    Tick  {report.tick:,}"
         replacement = self.build_page(heading, report, live)
         inventory, checks = self.island.populate(data, heading, refreshing)
-        self.changes.populate(game if live else None, heading, inventory, checks)
+        delta = self.changes.populate(game if live else None, heading, inventory, checks)
+        self.monitor.setVisible(live)
+        if not live or self.changes.previous is None:
+            self.notice.clear()
+        elif self.monitor.currentData() and delta is not None:
+            self.notice.publish(report.date, delta)
         self.island.age.clear()
         self.clock.stop()
         self.error.hide()
@@ -339,11 +417,21 @@ class Dashboard(QWidget):
             self.reading.setText(previous)
         else:
             self.refresh()
+        self.edit_guard.stop()
+        if live:
+            self.reading.textChanged.connect(lambda: self.edit_guard.start())
         # Populate the notes before Qt measures the replacement page and its scroll range.
         self.set_page(page)
         self.tabs.show()
         self.switch_view(self.tabs.currentIndex())
         self.copy.show()
+        if restore_focus:
+            self.reading.setFocus(Qt.OtherFocusReason)
+            if keep:
+                if anchor < 0:
+                    self.reading.setCursorPosition(cursor)
+                else:
+                    self.reading.setSelection(anchor, cursor - anchor)
         self.scroll.verticalScrollBar().setValue(position)
 
     def build_page(self, heading, report, live):
