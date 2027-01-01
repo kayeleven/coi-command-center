@@ -1,7 +1,21 @@
 import copy, json, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
+import zipfile
 import coi
+
+
+def damage_snapshot(path):
+    """Invalidate the first DEFLATE block without changing the ZIP directory."""
+    with zipfile.ZipFile(path) as archive:
+        member = archive.getinfo("game.json")
+    with path.open("r+b") as stream:
+        stream.seek(member.header_offset + 26)
+        lengths = stream.read(4)
+        offset = stream.tell() + int.from_bytes(lengths[:2], "little") + int.from_bytes(lengths[2:], "little")
+        stream.seek(offset)
+        stream.write(b"\x07")  # Reserved block type 3.
+
 
 def data():
     g=dict(gameId="1",sessionId="A",date="3-4-1",tick=10)

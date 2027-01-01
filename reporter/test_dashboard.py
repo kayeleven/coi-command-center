@@ -8,8 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from dashboard import QApplication, Dashboard, QLabel, QPushButton
     from PySide6.QtTest import QTest
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtCore import QPoint, Qt, QMimeData, QUrl
+    from PySide6.QtGui import QWheelEvent, QDragEnterEvent, QDropEvent
 except ModuleNotFoundError as exc:
     if exc.name != "PySide6":
         raise
@@ -17,7 +17,7 @@ except ModuleNotFoundError as exc:
 
 import coi
 from maintenance import investigate
-from test_coi import data
+from test_coi import data, damage_snapshot
 
 
 def snapshot(legacy=False):
@@ -152,6 +152,51 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(w.report.inputs[0].maintenance)
         self.assertNotIn("No maintenance use", w.notes.text())
         self.assertTrue(any(x.text() == "unknown" for x in w.findChildren(QLabel)))
+
+    def test_damaged_member_and_retry(self):
+        w = self.window
+        w.load(self.path)
+        damaged = self.path.with_name("damaged.zip")
+        coi.archive(snapshot(), damaged)
+        damage_snapshot(damaged)
+        w.load(damaged)
+        self.assertIn("Damaged compressed data", w.error.text())
+        self.assertIn("Previous snapshot", w.error.text())
+        w.load(self.path)
+        self.assertTrue(w.error.isHidden())
+
+    def test_edit_and_copy_after_failed_page_build(self):
+        w = self.window
+        w.load(self.path)
+        original = w.reading
+        original.setText("22")
+        bad = snapshot()
+        bad["stats"]["products"]["Product_Copper"]["quantity"] = "invalid"
+        path = self.path.with_name("malformed.zip")
+        coi.archive(bad, path)
+        w.load(path)
+        self.assertIn("Previous snapshot", w.error.text())
+        self.assertIs(w.reading, original)
+        original.setText("0")
+        self.assertEqual(w.dial.reading, 0)
+        self.assertIn("Reserve depleted", w.notes.text())
+        w.copy.click()
+        self.assertEqual(self.app.clipboard().text(), investigate(snapshot(), 0))
+
+    def test_drop_over_reserve(self):
+        w = self.window
+        w.load(self.path)
+        self.app.processEvents()
+        w.reading.setText("22")
+        self.assertFalse(w.reading.acceptDrops())
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(self.path))])
+        pos = w.reading.mapTo(w, w.reading.rect().center())
+        for event_type in (QDragEnterEvent, QDropEvent):
+            event = event_type(pos, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            self.app.sendEvent(w, event)
+            self.assertTrue(event.isAccepted())
+        self.assertIsNone(w.report.reserve)
 
     def test_invalid_file_and_retry(self):
         w = self.window

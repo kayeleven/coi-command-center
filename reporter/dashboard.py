@@ -63,6 +63,7 @@ class ReserveField(QLineEdit):
 
     def __init__(self):
         super().__init__()
+        self.setAcceptDrops(False)  # Let the dashboard handle ZIPs over the field too.
         self.remainder = 0
 
     def wheelEvent(self, event):
@@ -191,13 +192,14 @@ class Dashboard(QWidget):
         try:
             data = capture(path)
             report = analyze(data)
-            page = self.build_page(path.name, report)
+            replacement = self.build_page(path.name, report)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile) as exc:
             suffix = " Previous snapshot still displayed." if self.data is not None else ""
             self.error.setText(f"Could not open {path.name}: {exc}.{suffix} Choose another snapshot.")
             self.error.show()
             return
         self.error.hide()
+        page, self.reading, self.dial, self.notes, self.minus, self.plus = replacement
         self.data = data
         self.set_page(page)
         self.copy.show()
@@ -218,9 +220,9 @@ class Dashboard(QWidget):
         reserve_frame, reserve = card()
         body.addWidget(reserve_frame)
         reserve.addWidget(label("MAINTENANCE RESERVE", "amber"))
-        self.dial = ReserveDial()
+        dial = ReserveDial()
         reserve.setContentsMargins(36, 19, 36, 19)
-        reserve.addWidget(self.dial, 0, Qt.AlignHCenter)
+        reserve.addWidget(dial, 0, Qt.AlignHCenter)
         prompt = QHBoxLayout()
         prompt.addWidget(label("Enter reserve (%)"))
         clear = QPushButton("Reset")
@@ -228,21 +230,21 @@ class Dashboard(QWidget):
         prompt.addWidget(clear)
         reserve.addLayout(prompt)
         controls = QHBoxLayout()
-        self.reading = ReserveField()
-        self.reading.stepped.connect(self.adjust_reserve)
-        self.reading.setToolTip("Scroll to adjust by 1%. Hold − or + to move in 5% steps.")
-        self.reading.setAccessibleName("Observed reserve percent")
-        self.reading.setPlaceholderText("0–100")
-        self.reading.setAlignment(Qt.AlignCenter)
+        reading = ReserveField()
+        reading.stepped.connect(self.adjust_reserve)
+        reading.setToolTip("Scroll to adjust by 1%. Hold − or + to move in 5% steps.")
+        reading.setAccessibleName("Observed reserve percent")
+        reading.setPlaceholderText("0–100")
+        reading.setAlignment(Qt.AlignCenter)
         pattern = QRegularExpression(r"(?:100(?:[.,]0{0,2})?|[0-9]{1,2}(?:[.,][0-9]{0,2})?)")
-        self.reading.setValidator(QRegularExpressionValidator(pattern, self.reading))
-        self.reading.textChanged.connect(self.refresh)
-        clear.clicked.connect(self.reading.clear)
-        self.minus = self.step_button("−", "Decrease reserve", -1)
-        self.plus = self.step_button("+", "Increase reserve", 1)
-        controls.addWidget(self.minus)
-        controls.addWidget(self.reading, 1)
-        controls.addWidget(self.plus)
+        reading.setValidator(QRegularExpressionValidator(pattern, reading))
+        reading.textChanged.connect(self.refresh)
+        clear.clicked.connect(reading.clear)
+        minus = self.step_button("−", "Decrease reserve", -1)
+        plus = self.step_button("+", "Increase reserve", 1)
+        controls.addWidget(minus)
+        controls.addWidget(reading, 1)
+        controls.addWidget(plus)
         reserve.addLayout(controls)
         reserve.addWidget(label("Optional reading at capture. Leave blank if unknown.", "muted", True))
         reserve.addStretch()
@@ -281,12 +283,12 @@ class Dashboard(QWidget):
         checks_frame, checks = card()
         column.addWidget(checks_frame)
         checks.addWidget(label("INSPECTION NOTES", "amber"))
-        self.notes = label("", "", True)
-        self.notes.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        checks.addWidget(self.notes)
+        notes = label("", "", True)
+        notes.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        checks.addWidget(notes)
         checks.addWidget(label(LIMIT, "muted", True))
         column.addStretch()
-        return page
+        return page, reading, dial, notes, minus, plus
 
     def step_button(self, symbol, description, delta):
         button = QPushButton(symbol)

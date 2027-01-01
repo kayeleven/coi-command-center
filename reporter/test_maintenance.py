@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 
 from maintenance import investigate
+from test_coi import data, damage_snapshot
+import coi
 
 
 class MaintenanceTests(unittest.TestCase):
@@ -76,6 +78,18 @@ class MaintenanceTests(unittest.TestCase):
     def test_year_boundary(self):
         self.data["game"]["date"] = "26-1-1"
         self.assertIn("Last complete month: 25-12", investigate(self.data))
+
+    def test_damaged_member_cli(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "damaged.zip"
+            coi.archive(data(), path)
+            damage_snapshot(path)
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("maintenance.py")), str(path)],
+                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Damaged compressed data", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_invalid_zip_cli(self):
         with tempfile.TemporaryDirectory() as folder:

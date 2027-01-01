@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 from statistics import mean
@@ -40,11 +41,14 @@ def fetch(path):
 
 def capture(path=None):
     if path:
-        with zipfile.ZipFile(path) as z:
-            d = {k: json.loads(z.read(k + ".json")) for k in ROUTES}
-            for k in OPTIONAL:
-                if k + ".json" in z.namelist():
-                    d[k] = json.loads(z.read(k + ".json"))
+        try:
+            with zipfile.ZipFile(path) as z:
+                d = {k: json.loads(z.read(k + ".json")) for k in ROUTES}
+                for k in OPTIONAL:
+                    if k + ".json" in z.namelist():
+                        d[k] = json.loads(z.read(k + ".json"))
+        except zlib.error as exc:
+            raise zipfile.BadZipFile("Damaged compressed data in snapshot ZIP") from exc
         if any(x["date"] != d["game"]["date"] for x in d.values()):
             raise ValueError(
                 "Snapshot spans a date change. Capture again while paused."
@@ -67,8 +71,6 @@ def archive(d, path):
 
 
 def record(d, db=DB):
-    import zlib
-
     db.parent.mkdir(parents=True, exist_ok=True)
     g = d["game"]
     with sqlite3.connect(db) as conn:
