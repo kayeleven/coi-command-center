@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QGridLayout, QStyledItemDelegate, QStyle, QTabBar, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from coi import attribution, metrics
+from coi import attribution, dumped_for_period, metrics
 from diagnostics import Processes, diagnostics
 from maintenance import game_dates, show
 
@@ -150,18 +150,50 @@ class Quantity(QTableWidgetItem):
         return self.quantity < other.quantity
 
 
-def source_section(source, key, side, period):
+def contributor_html(entry, names, label, side, selected):
+    """Compact only explicit recipe equations that contain the selected product."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("recipe"), str) or not entry["recipe"]:
+        return escape(label)
+
+    def lookup(field):
+        key = entry.get(field)
+        if isinstance(key, str) and key:
+            return str(names.get(key) or key)
+        return ""
+
+    recipe = lookup("recipe")
+    machine = lookup("machine")
+    text = escape(recipe)
+    if recipe.count("→") == 1:
+        inputs, outputs = ([part.strip() for part in half.split(" + ")] for half in recipe.split("→"))
+        relevant = inputs if side == "consumed" else outputs
+        if all(inputs + outputs) and selected.casefold() in {name.casefold() for name in relevant}:
+            if side == "consumed":
+                text = f"→ <b>{escape(outputs[0])}</b>"
+                if len(outputs) > 1:
+                    text += f' <span style="color:#aebdc8">({escape(", ".join(outputs[1:]))})</span>'
+            else:
+                text = escape(" + ".join(inputs)) + " →"
+    if machine:
+        text += f'<br><span style="font-size:13px;color:#aebdc8">{escape(machine)}</span>'
+    return f'<span title="{escape(recipe)}">{text}</span>'
+
+
+def source_section(source, key, side, period, selected, dumped):
     products = source.get("products") if isinstance(source, dict) else None
     product = products.get(key) if isinstance(products, dict) else None
     group = product.get(side) if isinstance(product, dict) else None
-    result = attribution(group, source.get("names") if isinstance(source, dict) else None)
+    names = source.get("names") if isinstance(source, dict) else None
+    names = names if isinstance(names, dict) else {}
+    result = attribution(group, names, dumped)
     html = [f'<p style="color:#ffbb54"><b>{escape(period)}</b> &nbsp; • &nbsp; Total {show(result.total)}</p>']
     if result.rows:
         html.append('<table width="100%" cellspacing="0" cellpadding="4">'
                     '<tr style="color:#aebdc8"><td>Contributor</td>'
                     '<td align="right">Amount</td><td align="right">Share</td></tr>')
-        for label, quantity, share in result.rows:
-            html.append(f'<tr><td>{escape(label)}</td><td align="right">{show(quantity)}</td>'
+        for entry, (label, quantity, share) in zip(group["rows"], result.rows):
+            contributor = contributor_html(entry, names, label, side, selected)
+            html.append(f'<tr><td>{contributor}</td><td align="right">{show(quantity)}</td>'
                         f'<td align="right" style="color:#79d7c6">{share}</td></tr>')
         html.append('</table>')
     if result.warning:
@@ -372,12 +404,13 @@ class Island(QWidget):
 
     def select_product(self):
         key = self.selected_id()
-        self.show_details()
         self.history.setRowCount(0)
         if key is None:
             self.title.setText("No matching resources")
+            self.breakdown.clear()
             return
         self.title.setText(self.products.item(self.products.selectionModel().selectedRows()[0].row(), 0).text())
+        self.show_details()
         history = self.monthly.get(key)
         if not isinstance(history, dict):
             history = {}
@@ -400,7 +433,10 @@ class Island(QWidget):
         if not index or key is None:
             return
         side = "produced" if index == 1 else "consumed"
-        last = (source_section(self.last_sources, key, side, self.months[-1] + " · Complete")
+        history = self.monthly.get(key)
+        last = (source_section(self.last_sources, key, side, self.months[-1] + " · Complete",
+                               self.title.text(), dumped_for_period(history, "sources", side))
                 if self.months else "<p>No completed month yet.</p>")
-        current = source_section(self.current_sources, key, side, "Partial through " + self.current_date)
+        current = source_section(self.current_sources, key, side, "Partial through " + self.current_date,
+                                 self.title.text(), dumped_for_period(history, "sources_current", side))
         self.breakdown.setHtml(last + current)

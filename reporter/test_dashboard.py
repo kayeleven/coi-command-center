@@ -135,7 +135,7 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(panel.breakdown.isVisible())
         text = panel.breakdown.toPlainText()
         self.assertIn("Jan Y8", text)
-        self.assertIn("Smelt <ore> / Furnace", text)
+        self.assertIn("Smelt <ore>\nFurnace", text)
         self.assertIn("100.0%", text)
         self.assertIn("Partial through Feb 10, Year 8", text)
         self.assertIn("Total 0", text)
@@ -157,6 +157,33 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Total unknown", panel.breakdown.toPlainText())
         panel.search.setText("no matches")
         self.assertEqual(panel.breakdown.toPlainText(), "")
+
+    def test_compact_recipe_labels_and_dumping(self):
+        d = island_snapshot()
+        recipe = "Copper + Coal → Plate + Slag + Exhaust"
+        for period in ("sources", "sources_current"):
+            src = d[period]
+            src["names"] = {"r": recipe, "m": "Press", "s": "Ore + Coal → Copper + Slag"}
+            src["products"]["Product_Copper"] = dict(
+                consumed=dict(total=10, rows=[dict(recipe="r", machine="m", quantity=14)]),
+                produced=dict(total=10, rows=[dict(recipe="s", machine="m", quantity=14)]))
+        d["history_monthly"]["products"]["Product_Copper"]["dumped"] = [4, 2]
+        self.capture_live(d)
+        self.window.tabs.setCurrentIndex(1)
+        panel = self.window.island
+        panel.search.setText("Product_Copper")
+        panel.views.setCurrentIndex(2)
+        text = panel.breakdown.toPlainText()
+        self.assertIn("→ Plate (Slag, Exhaust)", text)
+        self.assertNotIn("Copper + Coal", text)
+        self.assertIn("Press", text)
+        self.assertEqual(text.count("matches 4 dumped"), 1)
+        self.assertEqual(text.count("Check disposal or rounding"), 1)
+        self.assertNotIn("%", text)
+        self.assertEqual(panel.breakdown.document().find("Plate").charFormat().toolTip(), recipe)
+        panel.views.setCurrentIndex(1)
+        self.assertIn("Ore + Coal →", panel.breakdown.toPlainText())
+        self.assertNotIn("matches 4 dumped", panel.breakdown.toPlainText())
 
     def test_archive_attribution_and_first_month(self):
         d = data()

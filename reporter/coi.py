@@ -255,7 +255,18 @@ class Attribution:
     warning: str
 
 
-def attribution(group, names):
+def dumped_for_period(history, period, side):
+    if side != "consumed" or not isinstance(history, dict):
+        return None
+    series = history.get("dumped")
+    offset = 2 if period == "sources" else 1
+    if isinstance(series, list) and len(series) >= offset:
+        value = series[-offset]
+        if type(value) in (int, float) and value > 0:
+            return value
+
+
+def attribution(group, names, dumped=None):
     """Only assign shares when all contributors reconcile to the reported source total."""
     def amount(value):
         if (type(value) is int or (type(value) is float and isfinite(value))) and value >= 0:
@@ -281,7 +292,11 @@ def attribution(group, names):
     else:
         attributed = sum(n for _, n in contributors)
         if attributed != total:
-            warning = f"Rows sum to {attributed}, reported {total}. Shares omitted. Check disposal or rounding."
+            warning = f"Rows sum to {attributed}, reported {total}. "
+            if dumped is not None and attributed - total == dumped:
+                warning += f"The difference matches {dumped} dumped this period. Shares omitted."
+            else:
+                warning += "Shares omitted. Check disposal or rounding."
     rows = [(label, n, f"{n / total:.1%}" if total and not warning else "-")
             for label, n in contributors]
     return Attribution(total, rows, warning)
@@ -317,7 +332,8 @@ def detail(d, r, graph):
     for k in ("sources", "sources_current"):
         src = d[k]
         for side, group in src["products"].get(r["id"], {}).items():
-            result = attribution(group, src.get("names"))
+            dumped = dumped_for_period(r["history"], k, side)
+            result = attribution(group, src.get("names"), dumped)
             lines.append(f"{src['period']} {side} = {result.total if result.total is not None else 'unknown'}")
             if result.warning:
                 lines.append("  " + result.warning)
