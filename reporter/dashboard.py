@@ -1,9 +1,10 @@
 """Native offline Command Center. Launch with Command Center.cmd."""
+import math
 import sys
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QRectF, QRegularExpression
+from PySide6.QtCore import Qt, QRectF, QRegularExpression, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QApplication, QLineEdit, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
@@ -55,6 +56,31 @@ def card():
     layout.setContentsMargins(22, 19, 22, 19)
     layout.setSpacing(14)
     return frame, layout
+
+
+class ReserveField(QLineEdit):
+    stepped = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.remainder = 0
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if not delta:
+            event.ignore()
+            return
+        event.accept()
+        # High-resolution wheels can send fractions of a 120-unit notch.
+        self.remainder += delta
+        steps = math.trunc(self.remainder / 120)
+        if steps:
+            self.remainder -= steps * 120
+            self.stepped.emit(steps)
+
+    def leaveEvent(self, event):
+        self.remainder = 0
+        super().leaveEvent(event)
 
 
 class ReserveDial(QWidget):
@@ -202,7 +228,9 @@ class Dashboard(QWidget):
         prompt.addWidget(clear)
         reserve.addLayout(prompt)
         controls = QHBoxLayout()
-        self.reading = QLineEdit()
+        self.reading = ReserveField()
+        self.reading.stepped.connect(self.adjust_reserve)
+        self.reading.setToolTip("Scroll to adjust by 1%. Hold − or + to move in 5% steps.")
         self.reading.setAccessibleName("Observed reserve percent")
         self.reading.setPlaceholderText("0–100")
         self.reading.setAlignment(Qt.AlignCenter)
@@ -265,13 +293,42 @@ class Dashboard(QWidget):
         button.setObjectName("step")
         button.setAccessibleName(description)
         button.setFixedSize(40, 40)
-        button.setAutoRepeat(True)
-        button.clicked.connect(lambda: self.adjust_reserve(delta))
+        timer = QTimer(button)
+        timer.setSingleShot(True)
+        held = False
+
+        def start():
+            nonlocal held
+            held = False
+            timer.start(400)
+
+        def repeat():
+            nonlocal held
+            if not button.isDown() or not button.isEnabled():
+                timer.stop()
+                return
+            held = True
+            current = self.report.reserve
+            if current is None:
+                self.adjust_reserve(delta)
+            else:
+                # Jump to the next multiple even after typing a fractional reading.
+                level = math.floor(current / 5) if delta > 0 else math.ceil(current / 5)
+                self.reading.setText(str((level + delta) * 5))
+            if button.isEnabled():
+                timer.start(150)
+
+        timer.timeout.connect(repeat)
+        button.pressed.connect(start)
+        button.released.connect(timer.stop)
+        button.clicked.connect(lambda: None if held else self.adjust_reserve(delta))
         return button
 
     def adjust_reserve(self, delta):
         current = self.report.reserve
-        value = 0 if current is None else min(100, max(0, current + delta))
+        if current is None and delta < 0:
+            return
+        value = min(100, delta - 1) if current is None else min(100, max(0, current + delta))
         self.reading.setText(f"{value:g}")
 
     def refresh(self):

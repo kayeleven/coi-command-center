@@ -9,6 +9,7 @@ try:
     from dashboard import QApplication, Dashboard, QLabel, QPushButton
     from PySide6.QtTest import QTest
     from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QWheelEvent
 except ModuleNotFoundError as exc:
     if exc.name != "PySide6":
         raise
@@ -81,6 +82,39 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(w.report.reserve, 1)
         QTest.mouseClick(w.minus, Qt.LeftButton, pos=QPoint(5, 20))
         self.assertEqual(w.report.reserve, 0)
+
+    def test_hold_snaps_and_release_does_not_add_one(self):
+        w = self.window
+        w.load(self.path)
+        for button, expected in [(w.plus, [15, 20]), (w.minus, [10, 5])]:
+            w.reading.setText("12.5")
+            changes = []
+            w.reading.textChanged.connect(changes.append)
+            QTest.mousePress(button, Qt.LeftButton)
+            for _ in range(100):
+                QTest.qWait(20)
+                if len(changes) >= 2:
+                    break
+            QTest.mouseRelease(button, Qt.LeftButton)
+            self.assertEqual([int(x) for x in changes[:2]], expected)
+            self.assertEqual(w.report.reserve % 5, 0)
+            w.reading.textChanged.disconnect(changes.append)
+            w.reading.setText("50")
+            button.click()
+            self.assertEqual(w.report.reserve, 51 if button is w.plus else 49)
+
+    def test_wheel_without_focus(self):
+        w = self.window
+        w.load(self.path)
+        w.open_button.setFocus()
+        pos = w.reading.rect().center()
+        for delta, expected in [(-120, None), (60, None), (60, 0), (240, 2), (-120, 1),
+                                (-240, 0), (12000, 100), (120, 100)]:
+            event = QWheelEvent(pos, w.reading.mapToGlobal(pos), QPoint(), QPoint(0, delta),
+                                Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            self.app.sendEvent(w.reading, event)
+            self.assertTrue(event.isAccepted())
+            self.assertEqual(w.report.reserve, expected)
 
     def test_reserve_limits(self):
         w = self.window
