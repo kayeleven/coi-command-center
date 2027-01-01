@@ -13,10 +13,12 @@ Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-clic
 
 ![Offline maintenance dashboard with synthetic data](docs/dashboard.png)
 
-For manual setup or dependency updates, run these commands in PowerShell from the project root.
+The launcher checks for 64-bit Python in order of preference (3.12, 3.11, 3.13, 3.10, 3.9). If an existing `.venv` is incompatible or incomplete, close the app, rename that directory to an unused name such as `.venv-backup` and run the launcher again. The launcher leaves the old environment intact.
+
+For manual setup, run these commands in PowerShell from the project root. Substitute `-3.11` if using Python 3.11. For dependency updates in a working environment, run just the pip command.
 
 ```powershell
-py -3 -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe reporter\dashboard.py
 ```
