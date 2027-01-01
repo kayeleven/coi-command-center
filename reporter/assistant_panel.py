@@ -1,0 +1,208 @@
+"""Qt controls for the local assistant. Only the GUI thread touches widgets."""
+from queue import Empty
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import (
+    QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+)
+
+from chat import LocalModel
+
+
+class Assistant(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.model = None
+        self.history = []
+        self.pending = None
+        self.poll = QTimer(self)
+        self.poll.setInterval(35)
+        self.poll.timeout.connect(self.drain)
+        self.idle = QTimer(self)
+        self.idle.setSingleShot(True)
+        self.idle.timeout.connect(self.unload)
+
+        self.setStyleSheet("""
+            QPlainTextEdit { background:#161e24; border:1px solid #344049;
+                padding:12px; border-radius:8px; selection-background-color:#28534f; }
+            QPlainTextEdit:focus { border-color:#62cbbb; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 10, 0, 0)
+        controls = QHBoxLayout()
+        layout.addLayout(controls)
+        self.status = QLabel("Model unloaded")
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setObjectName("live")
+        self.status.setWordWrap(True)
+        controls.addWidget(self.status, 1)
+        controls.addWidget(QLabel("Unload after"))
+        self.interval = QComboBox()
+        self.interval.setAccessibleName("Unload after inactivity")
+        for minutes in (5, 15, 30, 60):
+            self.interval.addItem(f"{minutes} min idle", minutes * 60000)
+        self.interval.addItem("Manual only", 0)
+        self.interval.setCurrentIndex(1)
+        self.interval.currentIndexChanged.connect(self.arm_idle)
+        controls.addWidget(self.interval)
+        self.release = QPushButton("Unload model")
+        self.release.clicked.connect(self.unload)
+        controls.addWidget(self.release)
+        self.clear = QPushButton("New chat")
+        self.clear.clicked.connect(self.reset)
+        controls.addWidget(self.clear)
+        scope = QLabel("Local chat  •  This session only. The assistant sees your messages. "
+                       "It cannot inspect captures, game data or screenshots yet.")
+        scope.setObjectName("muted")
+        scope.setWordWrap(True)
+        layout.addWidget(scope)
+        self.transcript = QPlainTextEdit()
+        self.transcript.setReadOnly(True)
+        self.transcript.setAccessibleName("Conversation")
+        self.transcript.setPlaceholderText("Describe a change on your island or discuss a design decision.")
+        layout.addWidget(self.transcript, 1)
+        self.error = QLabel()
+        self.error.setObjectName("error")
+        self.error.setTextFormat(Qt.PlainText)
+        self.error.setWordWrap(True)
+        self.error.hide()
+        layout.addWidget(self.error)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        self.prompt = QPlainTextEdit()
+        self.prompt.setFixedHeight(98)
+        self.prompt.setAccessibleName("Message")
+        self.prompt.setPlaceholderText("Message the assistant…   Ctrl+Enter to send")
+        self.prompt.textChanged.connect(self.controls)
+        row.addWidget(self.prompt, 1)
+        self.send = QPushButton("Send")
+        self.send.setObjectName("open")
+        self.send.clicked.connect(self.submit)
+        row.addWidget(self.send)
+        self.shortcut = QShortcut(QKeySequence("Ctrl+Return"), self.prompt)
+        self.shortcut.setContext(Qt.WidgetShortcut)
+        self.shortcut.activated.connect(self.submit)
+        self.controls()
+
+    def controls(self):
+        busy = self.pending is not None
+        closing = self.model is not None and self.model.stop.is_set()
+        self.send.setEnabled(not busy and not closing and bool(self.prompt.toPlainText().strip()))
+        self.prompt.setReadOnly(busy)
+        self.release.setEnabled(self.model is not None and not closing)
+        self.release.setText("Stop and unload" if busy else "Unload model")
+        self.clear.setEnabled(not busy and not self.transcript.document().isEmpty())
+
+    def reset(self):
+        self.history.clear()
+        self.transcript.clear()
+        self.prompt.clear()
+        self.error.hide()
+        self.controls()
+        self.prompt.setFocus()
+
+    def arm_idle(self):
+        self.idle.stop()
+        if self.model and not self.model.stop.is_set() and self.pending is None and self.interval.currentData():
+            self.idle.start(self.interval.currentData())
+
+    def submit(self):
+        if not self.send.isEnabled():
+            return
+        self.idle.stop()
+        self.error.hide()
+        self.pending = self.prompt.toPlainText().strip()
+        self.prompt.clear()
+        self.speaker("You", "#ffbb54")
+        self.append(self.pending)
+        self.speaker("Assistant", "#62cbbb")
+        if self.model is None:
+            self.status.setText("Loading local model…")
+            self.model = LocalModel()
+            self.poll.start()
+        else:
+            self.ask()
+        self.controls()
+
+    def ask(self):
+        self.status.setText("Thinking…")
+        self.model.send([*self.history, {"role": "user", "content": self.pending}])
+
+    def speaker(self, name, color):
+        cursor = QTextCursor(self.transcript.document())
+        cursor.movePosition(QTextCursor.End)
+        if not self.transcript.document().isEmpty():
+            cursor.insertText("\n\n")
+        style = QTextCharFormat()
+        style.setFontWeight(QFont.Bold)
+        style.setForeground(QColor(color))
+        cursor.insertText(name, style)
+        cursor.insertText("\n", QTextCharFormat())
+        self.transcript.setTextCursor(cursor)
+        self.transcript.ensureCursorVisible()
+
+    def append(self, text):
+        bar = self.transcript.verticalScrollBar()
+        follow = bar.value() == bar.maximum()
+        cursor = QTextCursor(self.transcript.document())
+        cursor.movePosition(QTextCursor.End)
+        cursor.insertText(text)
+        if follow:
+            bar.setValue(bar.maximum())
+
+    def drain(self):
+        while self.model:
+            try:
+                event, value = self.model.events.get_nowait()
+            except Empty:
+                break
+            if event == "closed":
+                self.poll.stop()
+                self.model = None
+                self.status.setToolTip("")
+                self.status.setText("Model unloaded")
+                if value:
+                    self.failed(value)
+                self.controls()
+            elif self.model.stop.is_set():
+                continue
+            elif event == "ready":
+                self.status.setToolTip(value)
+                self.ask()
+            elif event == "text":
+                self.status.setText("Responding…")
+                self.append(value)
+            elif event == "done":
+                self.history.extend([{"role": "user", "content": self.pending},
+                                     {"role": "assistant", "content": value}])
+                self.pending = None
+                self.status.setText("Model ready")
+                self.controls()
+                self.arm_idle()
+            elif event == "error":
+                self.failed(value)
+                self.unload()
+
+    def failed(self, message):
+        if self.pending is not None:
+            self.append("\n[Incomplete turn • excluded from conversation history]")
+            self.prompt.setPlainText(self.pending)
+            self.pending = None
+        self.error.setText(message)
+        self.error.show()
+
+    def unload(self):
+        self.idle.stop()
+        if self.model:
+            if self.pending is not None:
+                self.failed("Stopped. Edit or resend your message.")
+            self.status.setText("Unloading…")
+            self.model.unload()
+            self.controls()
+
+    def shutdown(self):
+        self.idle.stop()
+        self.poll.stop()
+        if self.model:
+            self.model.unload()

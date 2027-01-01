@@ -2,6 +2,16 @@
 
 COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data, how the dashboard works and what the planned local assistant should do.
 
+## Local assistant (optional)
+
+Open **Assistant** in the Windows dashboard before or after loading a capture. Set up the [local model and server](docs/inference-trial.md) first. The first message loads the model. Use **Send** or Ctrl+Enter and continue using the dashboard while the answer streams.
+
+**The assistant sees only this conversation.** It has no access to game telemetry, screenshots or tools yet. Switching saves leaves the same conversation open. Use **New chat** to clear it. Closing Command Center ends the session.
+
+- **Unload model** releases the local server and keeps completed turns for the next request. The default idle timeout is 15 minutes. Choose 5, 15, 30 or 60 minutes, or **Manual only** for this session.
+- **Stop and unload** cancels a pending turn. Interrupted or truncated answers stay marked incomplete and are excluded from later prompts. Edit or resend the restored message.
+- Chat uses one 32,768-token slot and sends the complete history each turn. If it fills up, start a new chat. There is no automatic summary or persistent conversation storage.
+
 ## Local inference trial (optional)
 
 [Measure a local llama-server session](docs/inference-trial.md) with synthetic data using **Inference Trial.cmd**. This standalone experiment runs separately from the dashboard.

@@ -1,0 +1,164 @@
+import io
+import os
+from contextlib import contextmanager
+from pathlib import Path
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from PySide6.QtTest import QTest
+    from dashboard import QApplication, Dashboard
+except ModuleNotFoundError as exc:
+    if exc.name != "PySide6":
+        raise
+    raise unittest.SkipTest("Install requirements.txt to exercise chat")
+
+from test_dashboard import snapshot
+
+
+@contextmanager
+def synthetic_server(*args, **kwargs):
+    yield 1234, 0, 1
+
+
+def stream(answer=b"Idle", finish=b"stop"):
+    return io.BytesIO(b'data: {"choices":[{"delta":{"reasoning_content":"private"}}]}\n'
+                      b'data: {"choices":[{"delta":{"content":"' + answer +
+                      b'"},"finish_reason":"' + finish + b'"}]}\n'
+                      b'data: {"usage":{"prompt_tokens":123}}\ndata: [DONE]\n')
+
+
+class ChatTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def mocked(self, *args, **kwargs):
+        mock = patch(*args, **kwargs)
+        self.addCleanup(mock.stop)
+        return mock.start()
+
+    def setUp(self):
+        self.config = self.mocked("chat.configuration", return_value=("server", Path("model.gguf"), None, None))
+        self.server = self.mocked("chat.server", side_effect=synthetic_server)
+        self.requests = self.mocked("chat.request", side_effect=lambda *a, **k: stream())
+        self.window = Dashboard()
+        self.addCleanup(self.window.close)
+        self.window.show()
+        self.window.tabs.setCurrentIndex(3)
+        self.panel = self.window.assistant
+
+    def wait(self, condition):
+        for _ in range(300):
+            QTest.qWait(10)
+            if condition():
+                return
+        self.fail(self.panel.status.text() + " " + self.panel.error.text())
+
+    def send(self, text):
+        self.panel.prompt.setPlainText(text)
+        self.panel.send.click()
+
+    def test_unload_reload_idle_and_new_chat(self):
+        panel = self.panel
+        self.assertTrue(panel.isVisible())
+        self.assertIsNone(panel.model)
+        self.send("Not commissioned")
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertNotIn("private", panel.transcript.toPlainText())
+        self.assertIn("Idle", panel.transcript.toPlainText())
+        panel.interval.setCurrentIndex(4)
+        self.assertFalse(panel.idle.isActive())
+        panel.release.click()
+        self.wait(lambda: panel.model is None)
+        panel.interval.setCurrentIndex(0)
+        self.send("What changed?")
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.server.call_count, 2)
+        messages = self.requests.call_args.args[2]["messages"]
+        self.assertEqual(messages[1:], panel.history[:-1])
+        self.assertTrue(panel.idle.isActive())
+        panel.idle.start(10)
+        self.wait(lambda: panel.model is None)
+        self.assertEqual(len(panel.history), 4)
+        panel.clear.click()
+        self.assertEqual(panel.history, [])
+        self.assertFalse(panel.transcript.toPlainText())
+
+    def test_stream_while_switching_tabs_and_stopping(self):
+        gate = Event()
+        self.addCleanup(gate.set)
+
+        def chunks():
+            yield b'data: {"choices":[{"delta":{"content":"first"}}]}\n'
+            gate.wait(5)
+            yield b'data: {"choices":[{"delta":{"content":"late"}}]}\n'
+            yield b'data: {"usage":{"prompt_tokens":123}}\ndata: [DONE]\n'
+
+        @contextmanager
+        def blocked(*args, **kwargs):
+            yield chunks()
+
+        self.requests.side_effect = blocked
+        panel = self.panel
+        self.send("Wait")
+        self.wait(lambda: "first" in panel.transcript.toPlainText())
+        self.window.display_capture(snapshot(), "Synthetic")
+        self.assertTrue(panel.isVisible())
+        self.assertFalse(self.window.copy.isVisible())
+        self.window.tabs.setCurrentIndex(0)
+        self.assertTrue(self.window.copy.isVisible())
+        self.window.tabs.setCurrentIndex(3)
+        panel.release.click()
+        self.wait(lambda: panel.model is None)
+        gate.set()
+        self.assertEqual(panel.history, [])
+        self.assertEqual(panel.prompt.toPlainText(), "Wait")
+        self.assertNotIn("late", panel.transcript.toPlainText())
+
+    def test_truncation_preserves_prior_turns(self):
+        panel = self.panel
+        self.send("Start")
+        self.wait(lambda: len(panel.history) == 2)
+        self.requests.side_effect = lambda *a, **k: stream(b"cut", b"length")
+        self.send("Next")
+        self.wait(lambda: panel.model is None)
+        self.assertIn("Token limit", panel.error.text())
+        self.assertEqual(len(panel.history), 2)
+        self.assertEqual(panel.prompt.toPlainText(), "Next")
+
+    def test_stop_during_load_never_sends(self):
+        starting = Event()
+
+        @contextmanager
+        def loading(*args, stop, **kwargs):
+            starting.set()
+            if stop.wait(5):
+                raise InterruptedError("Cancelled")
+            yield 1234, 0, 1
+
+        self.server.side_effect = loading
+        self.send("Cancel")
+        self.wait(starting.is_set)
+        self.panel.release.click()
+        self.wait(lambda: self.panel.model is None)
+        self.requests.assert_not_called()
+        self.assertEqual(self.panel.history, [])
+        self.assertTrue(self.panel.send.isEnabled())
+
+    def test_missing_model_and_retry(self):
+        self.config.side_effect = ValueError("No GGUF")
+        self.send("Hello")
+        self.wait(lambda: self.panel.model is None)
+        self.assertTrue(self.window.live.isEnabled())
+        self.assertEqual(self.panel.error.text(), "No GGUF")
+        self.config.side_effect = None
+        self.panel.send.click()
+        self.wait(lambda: len(self.panel.history) == 2)
+        model = self.panel.model
+        self.window.close()
+        self.assertTrue(model.stop.wait(1))
+        model.owner.join(2)
+        self.assertFalse(model.owner.is_alive())
