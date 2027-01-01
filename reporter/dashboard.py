@@ -3,10 +3,10 @@ import sys
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QColor, QPainter, QPen, QFont, QValidator
+from PySide6.QtCore import Qt, QRectF, QRegularExpression
+from PySide6.QtGui import QColor, QPainter, QPen, QFont, QRegularExpressionValidator
 from PySide6.QtWidgets import (
-    QApplication, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QApplication, QLineEdit, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -23,13 +23,16 @@ QLabel#amber { color:#ffbb54; font-size:13px; font-weight:700; }
 QLabel#muted { color:#aebdc8; font-size:14px; }
 QLabel#value { font: 16px "Consolas"; }
 QLabel#error { color:#ffad97; }
-QPushButton, QDoubleSpinBox { background:#253039; border:1px solid #43515c;
+QPushButton, QLineEdit { background:#253039; border:1px solid #43515c;
     border-radius:6px; padding:8px 14px; font-weight:600; }
 QPushButton:hover { background:#33404c; }
 QPushButton#open { background:#ffbb54; color:#171b1f; border:none; padding:10px 20px; }
 QPushButton#open:hover { background:#ffd08a; }
-QPushButton:focus, QDoubleSpinBox:focus { border:1px solid #fff; }
-QDoubleSpinBox { padding:7px; }
+QPushButton:focus, QLineEdit:focus { border:1px solid #fff; }
+QLineEdit { padding:8px 4px; background:#101519; border-color:#647888; }
+QPushButton#step { padding:0; font-size:20px; }
+QPushButton:disabled { color:#75848e; }
+QPushButton#reset { padding:3px 8px; font-size:13px; }
 QProgressBar { background:#35414b; border:none; border-radius:3px; }
 QProgressBar::chunk { background:#62cbbb; border-radius:3px; }
 QFrame#drop { background:#161e24; border:2px dashed #43515c; border-radius:12px; }
@@ -52,14 +55,6 @@ def card():
     layout.setContentsMargins(22, 19, 22, 19)
     layout.setSpacing(14)
     return frame, layout
-
-
-class ReserveEntry(QDoubleSpinBox):
-    def validate(self, text, pos):
-        # The negative sentinel is only for Reset and the first step up to zero.
-        if "-" in text:
-            return QValidator.Invalid, text, pos
-        return super().validate(text, pos)
 
 
 class ReserveDial(QWidget):
@@ -137,9 +132,19 @@ class Dashboard(QWidget):
             ("Drop an Island Reports ZIP here or select Open snapshot.", ""),
             ("Review inventory, monthly use and reserve observations without starting the game.", "muted"),
         ]:
-            drop.addWidget(label(text, role, True), 0, Qt.AlignCenter)
+            line = label(text, role)
+            line.setAlignment(Qt.AlignCenter)
+            drop.addWidget(line)
         column.addStretch()
+        self.set_page(page)
+
+    def set_page(self, page):
         self.scroll.setWidget(page)
+        page.ensurePolished()
+        # Leave room for the vertical scrollbar even when the window is short.
+        margins = self.layout().contentsMargins()
+        self.setMinimumWidth(page.minimumSizeHint().width() + margins.left() + margins.right()
+                             + self.scroll.verticalScrollBar().sizeHint().width())
 
     def choose(self):
         name, _ = QFileDialog.getOpenFileName(self, "Open snapshot", "", "Island Reports (*.zip)")
@@ -168,7 +173,7 @@ class Dashboard(QWidget):
             return
         self.error.hide()
         self.data = data
-        self.scroll.setWidget(page)
+        self.set_page(page)
         self.copy.show()
         self.refresh()
 
@@ -185,27 +190,33 @@ class Dashboard(QWidget):
         body.setSpacing(16)
         column.addLayout(body)
         reserve_frame, reserve = card()
-        reserve_frame.setFixedWidth(262)
         body.addWidget(reserve_frame)
         reserve.addWidget(label("MAINTENANCE RESERVE", "amber"))
         self.dial = ReserveDial()
+        reserve.setContentsMargins(36, 19, 36, 19)
         reserve.addWidget(self.dial, 0, Qt.AlignHCenter)
-        reserve.addWidget(label("Player reading at capture", "muted"))
-        controls = QHBoxLayout()
-        self.reading = ReserveEntry()
-        self.reading.setAccessibleName("Observed reserve percent")
-        self.reading.setRange(-1, 100)
-        self.reading.setDecimals(2)
-        self.reading.setSpecialValueText("Unknown")
-        self.reading.setSuffix("%")
-        self.reading.setValue(-1)
-        self.reading.valueChanged.connect(self.refresh)
-        controls.addWidget(self.reading, 1)
+        prompt = QHBoxLayout()
+        prompt.addWidget(label("Enter reserve (%)"))
         clear = QPushButton("Reset")
-        clear.clicked.connect(lambda: self.reading.setValue(-1))
-        controls.addWidget(clear)
+        clear.setObjectName("reset")
+        prompt.addWidget(clear)
+        reserve.addLayout(prompt)
+        controls = QHBoxLayout()
+        self.reading = QLineEdit()
+        self.reading.setAccessibleName("Observed reserve percent")
+        self.reading.setPlaceholderText("0–100")
+        self.reading.setAlignment(Qt.AlignCenter)
+        pattern = QRegularExpression(r"(?:100(?:[.,]0{0,2})?|[0-9]{1,2}(?:[.,][0-9]{0,2})?)")
+        self.reading.setValidator(QRegularExpressionValidator(pattern, self.reading))
+        self.reading.textChanged.connect(self.refresh)
+        clear.clicked.connect(self.reading.clear)
+        self.minus = self.step_button("−", "Decrease reserve", -1)
+        self.plus = self.step_button("+", "Increase reserve", 1)
+        controls.addWidget(self.minus)
+        controls.addWidget(self.reading, 1)
+        controls.addWidget(self.plus)
         reserve.addLayout(controls)
-        reserve.addWidget(label("This reading clears when you open a snapshot.", "muted", True))
+        reserve.addWidget(label("Optional reading at capture. Leave blank if unknown.", "muted", True))
         reserve.addStretch()
         supply_frame, supply = card()
         body.addWidget(supply_frame, 1)
@@ -249,9 +260,26 @@ class Dashboard(QWidget):
         column.addStretch()
         return page
 
+    def step_button(self, symbol, description, delta):
+        button = QPushButton(symbol)
+        button.setObjectName("step")
+        button.setAccessibleName(description)
+        button.setFixedSize(40, 40)
+        button.setAutoRepeat(True)
+        button.clicked.connect(lambda: self.adjust_reserve(delta))
+        return button
+
+    def adjust_reserve(self, delta):
+        current = self.report.reserve
+        value = 0 if current is None else min(100, max(0, current + delta))
+        self.reading.setText(f"{value:g}")
+
     def refresh(self):
-        value = self.reading.value()
-        self.report = analyze(self.data, None if value < 0 else value)
+        text = self.reading.text().replace(",", ".")
+        value = float(text) if text else None
+        self.minus.setEnabled(value is not None and value > 0)
+        self.plus.setEnabled(value is None or value < 100)
+        self.report = analyze(self.data, value)
         self.dial.reading = self.report.reserve
         self.dial.update()
         self.notes.setText("\n".join(f"•   {line}" for line in self.report.guidance) or "No additional checks suggested for this reading.")

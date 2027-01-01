@@ -8,7 +8,7 @@ Install 64-bit Python 3.11 or 3.12 with the Windows Python launcher. Double-clic
 
 1. Choose **Open snapshot** (Ctrl+O) or drop a current or legacy Island Reports ZIP onto the window.
 2. Compare island totals and stored quantities at the capture tick with flows for the last complete game month. The bars show the fraction in storage. A dash means the share cannot be calculated.
-3. Enter the reserve percentage observed at capture, including zero. **Reset** returns it to unknown. Opening another snapshot clears the reading. The app never edits the ZIP.
+3. Type the reserve percentage observed at capture or use the − and + buttons. Leave the field empty for an unknown reading. From blank, + sets the reading to zero. **Reset** returns it to unknown. Opening another snapshot clears the reading. The app never edits the ZIP.
 4. Use **Copy report** to copy the text investigation to your clipboard.
 
 ![Offline maintenance dashboard with synthetic data](docs/dashboard.png)

@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from dashboard import QApplication, Dashboard, QLabel, QPushButton
     from PySide6.QtTest import QTest
+    from PySide6.QtCore import QPoint, Qt
 except ModuleNotFoundError as exc:
     if exc.name != "PySide6":
         raise
@@ -53,7 +54,7 @@ class DashboardTests(unittest.TestCase):
         with patch("dashboard.QFileDialog.getOpenFileName", return_value=(str(self.path), "")):
             w.open_button.click()
         self.assertIsNone(w.report.reserve)
-        w.reading.setValue(0)
+        w.reading.setText("0")
         self.assertIn("Reserve depleted", w.notes.text())
         w.copy.click()
         self.assertEqual(self.app.clipboard().text(), investigate(snapshot(), 0))
@@ -66,18 +67,50 @@ class DashboardTests(unittest.TestCase):
     def test_type_and_reset(self):
         w = self.window
         w.load(self.path)
+        self.assertEqual(w.reading.text(), "")
+        self.assertFalse(w.minus.isEnabled())
+        self.assertTrue(w.reading.placeholderText())
         w.reading.selectAll()
         QTest.keyClicks(w.reading, "25")
         self.assertEqual(w.report.reserve, 25)
         next(b for b in w.findChildren(QPushButton) if b.text() == "Reset").click()
         self.assertIsNone(w.report.reserve)
-        w.reading.stepUp()
+        QTest.mouseClick(w.plus, Qt.LeftButton, pos=QPoint(5, 20))
         self.assertEqual(w.report.reserve, 0)
+        QTest.mouseClick(w.plus, Qt.LeftButton, pos=QPoint(35, 20))
+        self.assertEqual(w.report.reserve, 1)
+        QTest.mouseClick(w.minus, Qt.LeftButton, pos=QPoint(5, 20))
+        self.assertEqual(w.report.reserve, 0)
+
+    def test_reserve_limits(self):
+        w = self.window
+        w.load(self.path)
+        QTest.keyClicks(w.reading, "100")
+        self.assertFalse(w.plus.isEnabled())
+        self.assertEqual(w.report.reserve, 100)
+        w.reading.clear()
+        self.assertIsNone(w.report.reserve)
+        QTest.keyClicks(w.reading, "12.5")
+        w.minus.click()
+        self.assertEqual(w.report.reserve, 11.5)
+
+    def test_minimum_width_and_welcome_text(self):
+        w = self.window
+        for path in (None, self.path):
+            if path:
+                w.load(path)
+            w.resize(350, 420)
+            self.app.processEvents()
+            self.assertEqual(w.scroll.horizontalScrollBar().maximum(), 0)
+            for line in w.scroll.widget().findChildren(QLabel):
+                if path is None or not line.wordWrap():
+                    self.assertGreaterEqual(line.width(), line.sizeHint().width(), line.text())
+                    self.assertGreaterEqual(line.height(), line.sizeHint().height(), line.text())
 
     def test_switch_to_legacy(self):
         w = self.window
         w.load(self.path)
-        w.reading.setValue(65)
+        w.reading.setText("65")
         legacy = self.path.with_name("legacy.zip")
         coi.archive(snapshot(legacy=True), legacy)
         w.load(legacy)
@@ -94,7 +127,7 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(w.error.isHidden())
         w.load(self.path)
         self.assertTrue(w.error.isHidden())
-        w.reading.setValue(22)
+        w.reading.setText("22")
         w.load(broken)
         self.assertIn("Previous snapshot", w.error.text())
         self.assertEqual(w.report.reserve, 22)
