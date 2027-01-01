@@ -541,6 +541,167 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("New |", self.window.changes.report)
         self.assertNotIn("No longer listed |", self.window.changes.report)
 
+    def test_monitor_timer_retry_and_f5(self):
+        w = self.window
+        self.assertTrue(w.monitor.isHidden())
+        self.capture_live(island_snapshot())
+        timer = w.monitor.timer
+        self.assertFalse(timer.isActive())
+        w.monitor.setCurrentIndex(1)
+        self.assertTrue(timer.isActive())
+        self.assertTrue(timer.isSingleShot())
+        self.assertEqual(timer.interval(), 15000)
+        previous = w.captured_at
+        with patch("dashboard.capture", side_effect=OSError("offline")) as collect:
+            timer.start(1)
+            QTest.qWait(30)
+            self.wait_for_live()
+            collect.assert_called_once_with()
+        self.assertEqual(w.captured_at, previous)
+        self.assertTrue(w.error.isVisible())
+        self.assertIn("RETRY", w.monitor_status.text())
+        self.assertTrue(timer.isActive())
+        self.assertEqual(timer.interval(), 15000)
+        w.monitor.setCurrentIndex(2)
+        with patch("dashboard.capture", return_value=island_snapshot()) as collect:
+            w.refresh_key.activated.emit()
+            self.assertFalse(timer.isActive())
+            self.wait_for_live()
+            collect.assert_called_once_with()
+        self.assertTrue(w.error.isHidden())
+        self.assertEqual(timer.interval(), 30000)
+        self.assertTrue(timer.isActive())
+        w.monitor.setCurrentIndex(0)
+        self.assertFalse(timer.isActive())
+        self.assertTrue(w.monitor_status.isHidden())
+
+    def test_monitor_notices_are_dated_and_tick_aware(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.tabs.setCurrentIndex(1)
+        w.monitor.setCurrentIndex(3)
+        self.assertEqual(w.monitor.timer.interval(), 60000)
+        w.island.search.setText("Copper")
+        w.island.search.setFocus()
+        current = island_snapshot()
+        current["game"].update(tick=11, isPaused=True, date="8-2-11")
+        current["stats"]["products"]["Product_Copper"].update(quantity=0, stored=0)
+        with patch("dashboard.capture", return_value=current):
+            w.monitor.timer.timeout.emit()
+            self.wait_for_live()
+        self.assertTrue(w.island.search.hasFocus())
+        self.assertEqual(w.tabs.currentIndex(), 1)
+        self.assertTrue(w.notice.isVisible())
+        self.assertIn("Feb 11, Year 8", w.notice.summary.text())
+        self.assertIn("1 new", w.notice.summary.text())
+        self.assertIn("1 no longer listed", w.notice.summary.text())
+        w.notice.toggle.click()
+        self.assertIn("Copper at zero", w.notice.details.toPlainText())
+        self.assertIn("does not confirm", w.notice.details.toPlainText())
+        self.assertNotIn("Continuing", w.notice.details.toPlainText())
+        self.capture_live(current)
+        self.assertTrue(w.notice.details.isVisible())
+        w.notice.dismiss.click()
+        self.capture_live(current)
+        self.assertTrue(w.notice.isHidden())
+        current["game"].update(tick=12, isPaused=False)
+        self.capture_live(current)
+        self.assertTrue(w.notice.isHidden())
+        later = island_snapshot()
+        later["game"].update(tick=13, date="8-2-12")
+        self.capture_live(later)
+        self.assertIn("Feb 12", w.notice.summary.text())
+        self.assertFalse(w.notice.toggle.isChecked())
+        later["game"].update(tick=14, date="8-2-13")
+        self.capture_live(later)
+        self.assertIn("Feb 12", w.notice.summary.text())
+        later["game"]["sessionId"] = "restart"
+        self.capture_live(later)
+        self.assertTrue(w.notice.isHidden())
+
+    def test_monitor_skips_unreliable_transitions_and_resets(self):
+        w = self.window
+        self.capture_live(island_snapshot())
+        w.monitor.setCurrentIndex(1)
+        for tick in (11, 12, 9):
+            current = island_snapshot()
+            current["game"]["tick"] = tick
+            if tick == 11:
+                del current["history_monthly"]["products"]["Product_Copper"]["dumped"]
+            if tick != 12:
+                current["stats"]["products"]["Product_Copper"].update(quantity=0, stored=0)
+            self.capture_live(current)
+            self.assertTrue(w.notice.isHidden())
+        w.close()
+        self.assertFalse(w.monitor.timer.isActive())
+        self.assertFalse(w.clock.isActive())
+
+    def test_monitor_waits_for_reserve_edits(self):
+        w = self.window
+        self.capture_live(snapshot())
+        original = w.captured_at
+        w.monitor.setCurrentIndex(1)
+        w.reading.setText("2")
+        with patch("dashboard.capture") as collect:
+            w.monitor.timer.timeout.emit()
+            collect.assert_not_called()
+        self.assertEqual(w.monitor.timer.interval(), 3000)
+        w.edit_guard.stop()
+        with patch("dashboard.capture", return_value=snapshot()):
+            w.monitor.timer.timeout.emit()
+            w.reading.setText("23")
+            self.wait_for_live()
+        self.assertEqual(w.captured_at, original)
+        self.assertEqual(w.report.reserve, 23)
+        self.assertTrue(w.monitor.timer.isActive())
+        self.assertEqual(w.monitor.timer.interval(), 15000)
+        w.edit_guard.stop()
+        w.plus.setDown(True)
+        w.monitor.timer.timeout.emit()
+        self.assertFalse(w.poll.isActive())
+        w.plus.setDown(False)
+        with patch("dashboard.capture", return_value=snapshot()):
+            w.monitor.timer.timeout.emit()
+            self.wait_for_live()
+        self.assertGreater(w.captured_at, original)
+        self.assertEqual(w.report.reserve, 23)
+
+    def test_monitor_superseded_reads_never_overlap(self):
+        from threading import Event
+        w = self.window
+        self.capture_live(island_snapshot())
+        for action in ("off", "archive"):
+            release = Event()
+            original = w.captured_at
+            def slow(*args):
+                if args:
+                    return coi.capture(*args)
+                release.wait(3)
+                return island_snapshot()
+
+            with patch("dashboard.capture", side_effect=slow) as collect:
+                w.monitor.setCurrentIndex(1)
+                w.monitor.timer.timeout.emit()
+                try:
+                    self.assertTrue(w.poll.isActive())
+                    w.monitor.setCurrentIndex(2)
+                    w.refresh_key.activated.emit()
+                    w.monitor.timer.timeout.emit()
+                    self.assertFalse(w.monitor.timer.isActive())
+                    if action == "off":
+                        w.monitor.setCurrentIndex(0)
+                    else:
+                        w.load(self.path)
+                finally:
+                    release.set()
+                self.wait_for_live()
+                self.assertEqual(collect.call_count, 1 if action == "off" else 2)
+            self.assertFalse(w.monitor.timer.isActive())
+            self.assertEqual(w.captured_at, original if action == "off" else None)
+        self.assertTrue(w.monitor.isHidden())
+        self.capture_live(island_snapshot())
+        self.assertFalse(w.monitor.timer.isActive())
+
     def test_live_refresh_identity_and_age(self):
         w = self.window
         current = snapshot()

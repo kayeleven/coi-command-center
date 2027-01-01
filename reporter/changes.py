@@ -41,25 +41,44 @@ def inventory_changes(before, now):
     return sorted(rows, key=lambda row: (row[3] is None, row[3], row[0].casefold()))
 
 
+@dataclass
+class InspectionDelta:
+    new: list
+    removed: list
+    continuing: list
+    unavailable: str = ""
+
+    def changes(self):
+        lines = [f"New | {text}" for text in self.new]
+        if self.removed:
+            lines.extend(f"No longer listed | {text}" for text in self.removed)
+            lines.append("A finding leaving the list does not confirm service recovery.")
+        return lines
+
+    def messages(self):
+        if self.unavailable:
+            return [self.unavailable]
+        lines = self.changes()
+        if self.continuing:
+            count = len(self.continuing)
+            subject = "1 inspection finding appears" if count == 1 else f"{count} inspection findings appear"
+            lines.append(f"{subject} in both captures. Current details follow.")
+            lines.extend(f"Continuing | {text}" for text in self.continuing)
+        return lines or ["No inspection findings in either capture."]
+
+
 def transitions(before, now):
     if before.checks is None or now.checks is None or before.inventory.keys() != now.inventory.keys():
-        return ["Inspection lists cannot be compared. Product coverage changed or checks were unavailable."]
+        return InspectionDelta([], [], [], "Inspection lists cannot be compared. Product coverage changed or checks were unavailable.")
     if (before.checks.services != now.checks.services or
             before.checks.source_periods != now.checks.source_periods):
-        return ["Inspection lists cannot be compared. Service history or process source coverage changed."]
+        return InspectionDelta([], [], [], "Inspection lists cannot be compared. Service history or process source coverage changed.")
     prior, current = before.checks.messages, now.checks.messages
-    messages = [f"New | {text}" for key, text in current.items() if key not in prior]
-    removed = [text for key, text in prior.items() if key not in current]
-    if removed:
-        messages.extend(f"No longer listed | {text}" for text in removed)
-        messages.append("A finding leaving the list does not confirm service recovery.")
-    continuing = [text for key, text in current.items() if key in prior]
-    if continuing:
-        count = len(continuing)
-        subject = "1 inspection finding appears" if count == 1 else f"{count} inspection findings appear"
-        messages.append(f"{subject} in both captures. Current details follow.")
-        messages.extend(f"Continuing | {text}" for text in continuing)
-    return messages or ["No inspection findings in either capture."]
+    return InspectionDelta(
+        [text for key, text in current.items() if key not in prior],
+        [text for key, text in prior.items() if key not in current],
+        [text for key, text in current.items() if key in prior],
+    )
 
 
 COLUMNS = ["Product", "Prior total", "Total now", "Δ total", "Prior stored", "Stored now", "Δ stored"]
@@ -144,6 +163,7 @@ class Changes(QWidget):
     def populate(self, game, source, inventory, checks):
         self.source.setText(source)
         self.age.clear()
+        last = self.latest
         status = (self.advance(game, inventory, checks) if game is not None else
                   "Archives are excluded from live comparisons. Press F5 to resume.")
         for widget in (self.alerts, self.summary, self.products):
@@ -160,7 +180,8 @@ class Changes(QWidget):
         elapsed = f"{days} game day{'s' if days != 1 else ''}" if days else "same game day"
         interval = f"Since {game_dates(before.date)[0]}   •   {elapsed}"
         self.interval.setText(interval)
-        messages = transitions(before, now)
+        delta = transitions(before, now)
+        messages = delta.messages()
         self.alerts.set_findings(messages)
         rows = inventory_changes(before.inventory, now.inventory)
         summary = ("Changed or incomplete inventory   •   Change since the previous live capture"
@@ -180,3 +201,6 @@ class Changes(QWidget):
         self.products.setSortingEnabled(True)
         self.products.scrollToTop()
         self.report_lines = lines
+        # A repeated tick still displays its comparison but cannot raise a fresh notice.
+        if before is last:
+            return delta
