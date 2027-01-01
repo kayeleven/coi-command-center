@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from coi import capture
+from changes import Changes
 from island import Island
 from maintenance import ACCESS, LIMIT, analyze, render, show
 
@@ -176,6 +177,7 @@ class Dashboard(QWidget):
         self.tabs = QTabBar()
         self.tabs.addTab("Maintenance")
         self.tabs.addTab("Island")
+        self.tabs.addTab("Changes")
         self.tabs.setExpanding(False)
         self.tabs.hide()
         root.addWidget(self.tabs)
@@ -183,6 +185,10 @@ class Dashboard(QWidget):
         self.island.setMinimumWidth(890)
         self.island.hide()
         root.addWidget(self.island)
+        self.changes = Changes()
+        self.changes.setStyleSheet(self.island.styleSheet())
+        self.changes.hide()
+        root.addWidget(self.changes)
         self.tabs.currentChanged.connect(self.switch_view)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -192,8 +198,10 @@ class Dashboard(QWidget):
     def switch_view(self, index):
         self.scroll.setVisible(index == 0)
         self.island.setVisible(index == 1)
-        self.copy.setToolTip("Copy the capture label and Island inspection priorities" if index
-                             else "Copy the Maintenance investigation")
+        self.changes.setVisible(index == 2)
+        self.copy.setToolTip(("Copy the Maintenance investigation",
+                              "Copy the capture label and Island inspection priorities",
+                              "Copy the live comparison")[index])
 
     def welcome(self):
         page = QWidget()
@@ -279,6 +287,7 @@ class Dashboard(QWidget):
         age = f"{seconds}s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
         self.age.setText(f"Captured {age} ago")
         self.island.age.setText(self.age.text())
+        self.changes.age.setText(self.age.text())
 
     def show_failure(self, message):
         if self.data is not None:
@@ -312,7 +321,8 @@ class Dashboard(QWidget):
         if not live:
             heading += f"    •    Tick  {report.tick:,}"
         replacement = self.build_page(heading, report, live)
-        self.island.populate(data, heading, refreshing)
+        inventory, checks = self.island.populate(data, heading, refreshing)
+        self.changes.populate(game if live else None, heading, inventory, checks)
         self.island.age.clear()
         self.clock.stop()
         self.error.hide()
@@ -493,7 +503,9 @@ class Dashboard(QWidget):
         self.notes.setText("\n".join(f"•   {line}" for line in self.report.guidance) or "No additional checks suggested for this reading.")
 
     def copy_report(self):
-        if self.tabs.currentIndex() == 1:
+        if self.tabs.currentIndex() == 2:
+            text = self.changes.report
+        elif self.tabs.currentIndex() == 1:
             text = self.island.capture_label + "\n" + "\n".join(self.island.alerts.messages)
         else:
             text = render(self.report, live=self.captured_at is not None)
