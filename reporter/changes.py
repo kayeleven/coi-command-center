@@ -1,10 +1,12 @@
 """In-memory comparisons between distinct live game ticks."""
 from dataclasses import dataclass
+from typing import Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHeaderView, QHBoxLayout, QTableWidgetItem, QVBoxLayout, QWidget
 
-from island import Priorities, Quantity, heading, table
-from maintenance import game_dates, show
+from island import Inspections, Priorities, Quantity, heading, table
+from maintenance import game_dates
 
 
 @dataclass
@@ -13,7 +15,7 @@ class Reading:
     tick: int
     date: str
     inventory: dict
-    checks: dict
+    checks: Optional[Inspections]
 
     @property
     def day(self):
@@ -42,12 +44,22 @@ def inventory_changes(before, now):
 def transitions(before, now):
     if before.checks is None or now.checks is None or before.inventory.keys() != now.inventory.keys():
         return ["Inspection lists cannot be compared. Product coverage changed or checks were unavailable."]
-    messages = []
-    for label, source, other in (("New", now.checks, before.checks),
-                                 ("No longer listed", before.checks, now.checks)):
-        messages.extend(f"{label} | {message}" for key, message in source.items() if key not in other)
-    continuing = len(before.checks.keys() & now.checks.keys())
-    return messages + [f"{continuing} continuing. A listing change alone cannot confirm service recovery."]
+    if (before.checks.services != now.checks.services or
+            before.checks.source_periods != now.checks.source_periods):
+        return ["Inspection lists cannot be compared. Service history or process source coverage changed."]
+    prior, current = before.checks.messages, now.checks.messages
+    messages = [f"New | {text}" for key, text in current.items() if key not in prior]
+    removed = [text for key, text in prior.items() if key not in current]
+    if removed:
+        messages.extend(f"No longer listed | {text}" for text in removed)
+        messages.append("A finding leaving the list does not confirm service recovery.")
+    continuing = [text for key, text in current.items() if key in prior]
+    if continuing:
+        count = len(continuing)
+        subject = "1 inspection finding appears" if count == 1 else f"{count} inspection findings appear"
+        messages.append(f"{subject} in both captures. Current details follow.")
+        messages.extend(f"Continuing | {text}" for text in continuing)
+    return messages or ["No inspection findings in either capture."]
 
 
 COLUMNS = ["Product", "Prior total", "Total now", "Δ total", "Prior stored", "Stored now", "Δ stored"]
@@ -78,11 +90,36 @@ class Changes(QWidget):
         self.alerts.setAcceptDrops(False)
         self.source.setWordWrap(True)
         self.products.setColumnWidth(0, 200)
+        header = self.products.horizontalHeader()
+        header.end_padding = 14
+        header.setSectionsClickable(True)
+        self.products.setSortingEnabled(True)
+        self.products.sortItems(3, Qt.AscendingOrder)
+        self.setMinimumWidth(890)
         layout.addWidget(self.alerts, 1)
         layout.addWidget(self.summary)
         layout.addWidget(self.products, 2)
         self.spacer = QWidget()
         layout.addWidget(self.spacer, 1)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Measure after the dashboard stylesheet has set the header font.
+        header = self.products.horizontalHeader()
+        width = max(header.fontMetrics().horizontalAdvance("▴  " + title) +
+                    (header.end_padding if title == COLUMNS[-1] else 0) for title in COLUMNS[1:])
+        section = width + 16  # Header text margins
+        header.setMinimumSectionSize(section)
+        # Leave room for the frame and a vertical scrollbar.
+        minimum = max(200, section) + (len(COLUMNS) - 1) * section + 36
+        self.setMinimumWidth(max(890, minimum))
+
+    @property
+    def report(self):
+        lines = self.report_lines.copy()
+        for row in range(self.products.rowCount()):
+            lines.append(" | ".join(self.products.item(row, col).text() for col in range(len(COLUMNS))))
+        return "\n".join(lines)
 
     def advance(self, game, inventory, checks):
         session = (game.get("gameId"), game.get("sessionId"))
@@ -115,7 +152,7 @@ class Changes(QWidget):
         self.products.setRowCount(0)
         if status:
             self.interval.setText(status)
-            self.report = source + "\n" + status
+            self.report_lines = [source, status]
             return
 
         before, now = self.previous, self.latest
@@ -132,6 +169,7 @@ class Changes(QWidget):
         lines = [source, interval, *messages, summary]
         if rows:
             lines.append(" | ".join(COLUMNS))
+        self.products.setSortingEnabled(False)
         self.products.setRowCount(len(rows))
         for row, (name, *values) in enumerate(rows):
             item = QTableWidgetItem(name)
@@ -139,6 +177,6 @@ class Changes(QWidget):
             self.products.setItem(row, 0, item)
             for column, value in enumerate(values, 1):
                 self.products.setItem(row, column, Quantity(value))
-            lines.append(" | ".join([name, *map(show, values)]))
+        self.products.setSortingEnabled(True)
         self.products.scrollToTop()
-        self.report = "\n".join(lines)
+        self.report_lines = lines

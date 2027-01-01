@@ -1,4 +1,5 @@
 """Island overview and product history for the dashboard's current capture."""
+from dataclasses import dataclass
 from html import escape
 
 from PySide6.QtCore import Qt, QSignalBlocker
@@ -13,19 +14,31 @@ from diagnostics import Processes, diagnostics
 from maintenance import game_dates, show
 
 
+@dataclass
+class Inspections:
+    messages: dict
+    services: set
+    source_periods: set
+
+
 def findings(data):
     try:
         rows = sorted(metrics(data), key=lambda r: r["name"].casefold())
         if not rows:
             return ["No product statistics in this capture."], None
-        results = dict(diagnostics(rows, Processes(data), findings_only=True, keyed=True))
+        processes = Processes(data)
+        results = dict(diagnostics(rows, processes, findings_only=True, keyed=True))
+        services = {(row["id"], field) for row in rows
+                    for field in ("consumedByMaintenance", "consumedBySettlements", "consumedAsFuel")
+                    if any(value is not None for value in (row["history"].get(field) or [])[:-1])}
+        periods = {period for period, *_ in processes.activity}
     except (KeyError, TypeError, IndexError, ValueError, AttributeError, ArithmeticError):
         return ["Ranked checks unavailable. This capture has incomplete or invalid product data."], None
     messages = list(results.values()) or ["No priority exceptions detected by the available checks."]
     if any("dumped" not in row["history"] for row in rows):
         messages = ["Limited history. Disposal checks may be incomplete.", *messages]
-        results = None  # Avoid reporting a cleared warning when disposal evidence disappears.
-    return messages, results
+        return messages, None
+    return messages, Inspections(results, services, periods)
 
 
 def closed(series, offset):
@@ -75,6 +88,8 @@ class Priorities(QTextEdit):
 
 
 class TableHeader(QHeaderView):
+    end_padding = 0
+
     def paintSection(self, painter, rect, column):
         painter.save()
         painter.fillRect(rect, QColor("#253039"))
@@ -84,7 +99,8 @@ class TableHeader(QHeaderView):
             arrow = "▴" if self.sortIndicatorOrder() == Qt.AscendingOrder else "▾"
             title = f"{arrow}  {title}" if column else f"{title}  {arrow}"
         alignment = Qt.AlignVCenter | (Qt.AlignRight if column else Qt.AlignLeft)
-        painter.drawText(rect.adjusted(7, 0, -7, 0), alignment, title)
+        inset = self.end_padding if column == self.count() - 1 else 0
+        painter.drawText(rect.adjusted(7, 0, -7 - inset, 0), alignment, title)
         painter.restore()
 
 
@@ -92,6 +108,9 @@ class RowFocus(QStyledItemDelegate):
     def paint(self, painter, option, index):
         # Keyboard focus is marked by the table border and the selected row.
         option.state &= ~QStyle.State_HasFocus
+        header = self.parent().horizontalHeader()
+        if index.column() == header.count() - 1:
+            option.rect.adjust(0, 0, -header.end_padding, 0)
         super().paint(painter, option, index)
 
 

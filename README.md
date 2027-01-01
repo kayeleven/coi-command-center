@@ -23,9 +23,9 @@ The resource list includes inactive products with statistics. Catalog entries wi
 
 ### Compare live captures
 
-Select **Changes** after a live read. Let the game advance and press **F5**. The dashboard compares the two most recent distinct live ticks in memory. The interval counts game date boundaries. Inventory differences cover that interval and can include part of a month. The largest drops in island totals appear first. Unchanged rows are hidden unless a value is unknown. **Copy report** copies the comparison.
+Select **Changes** after a live read. Let the game advance and press **F5**. The dashboard compares the two most recent distinct live ticks in memory. The interval counts game date boundaries. Inventory differences cover that interval and can include part of a month. The largest drops in island totals appear first. Click any column heading to sort, then click again to reverse the order. Unknowns stay last. Refresh keeps your sort order and **Copy report** uses it too. Unchanged rows are hidden unless a value is unknown.
 
-A finding stays on the list when its numbers change but the same rule still applies. **No longer listed** shows the earlier finding and does not establish recovery. Check **Island** for current evidence. The dashboard withholds finding comparisons when product coverage changes, ranked checks fail or disposal history is missing.
+**Continuing** lists current details for findings where the same rule applies to the same product in both captures. **No longer listed** shows the earlier finding and does not establish recovery. Check **Island** for current evidence. The dashboard withholds finding comparisons when product coverage changes, ranked checks fail or disposal history is missing. It also skips this comparison if only one capture has completed service readings for a product or attributed activity for a source period. Inventory differences remain available.
 
 Repeated reads at the same tick keep the prior comparison point. Failed reads and archive previews leave live history alone. A new game or session, a backwards tick or date, or closing the app resets the comparison.
 
