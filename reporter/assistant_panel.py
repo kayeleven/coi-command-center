@@ -1,13 +1,35 @@
 """Qt controls for the local assistant. Only the GUI thread touches widgets."""
 from queue import Empty
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor, QFont, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
+)
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from chat import LocalModel
+
+
+class Composer(QPlainTextEdit):
+    submitted = Signal()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not self.isReadOnly():
+            if event.modifiers() & Qt.ShiftModifier:
+                self.insertPlainText("\n")
+            elif not event.isAutoRepeat():
+                self.submitted.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class Transcript(QTextEdit):
+    def loadResource(self, resource_type, url):
+        # Model output must never fetch files or network resources.
+        return QByteArray()
 
 
 class Assistant(QWidget):
@@ -24,7 +46,7 @@ class Assistant(QWidget):
         self.idle.timeout.connect(self.unload)
 
         self.setStyleSheet("""
-            QPlainTextEdit { background:#161e24; border:1px solid #344049;
+            QPlainTextEdit, QTextEdit { background:#161e24; border:1px solid #344049;
                 padding:12px; border-radius:8px; selection-background-color:#28534f; }
             QPlainTextEdit:focus { border-color:#62cbbb; }
         """)
@@ -57,7 +79,7 @@ class Assistant(QWidget):
         scope.setObjectName("muted")
         scope.setWordWrap(True)
         layout.addWidget(scope)
-        self.transcript = QPlainTextEdit()
+        self.transcript = Transcript()
         self.transcript.setReadOnly(True)
         self.transcript.setAccessibleName("Conversation")
         self.transcript.setPlaceholderText("Describe a change on your island or discuss a design decision.")
@@ -70,19 +92,17 @@ class Assistant(QWidget):
         layout.addWidget(self.error)
         row = QHBoxLayout()
         layout.addLayout(row)
-        self.prompt = QPlainTextEdit()
+        self.prompt = Composer()
         self.prompt.setFixedHeight(98)
         self.prompt.setAccessibleName("Message")
-        self.prompt.setPlaceholderText("Message the assistant…   Ctrl+Enter to send")
+        self.prompt.setPlaceholderText("Message the assistant…   Enter to send   •   Shift+Enter for a new line")
         self.prompt.textChanged.connect(self.controls)
         row.addWidget(self.prompt, 1)
         self.send = QPushButton("Send")
         self.send.setObjectName("open")
         self.send.clicked.connect(self.submit)
         row.addWidget(self.send)
-        self.shortcut = QShortcut(QKeySequence("Ctrl+Return"), self.prompt)
-        self.shortcut.setContext(Qt.WidgetShortcut)
-        self.shortcut.activated.connect(self.submit)
+        self.prompt.submitted.connect(self.submit)
         self.controls()
 
     def controls(self):
@@ -117,6 +137,7 @@ class Assistant(QWidget):
         self.speaker("You", "#ffbb54")
         self.append(self.pending)
         self.speaker("Assistant", "#62cbbb")
+        self.answer_start = self.transcript.textCursor().position()
         if self.model is None:
             self.status.setText("Loading local model…")
             self.model = LocalModel()
@@ -133,12 +154,13 @@ class Assistant(QWidget):
         cursor = QTextCursor(self.transcript.document())
         cursor.movePosition(QTextCursor.End)
         if not self.transcript.document().isEmpty():
-            cursor.insertText("\n\n")
+            cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
+            cursor.insertBlock()
         style = QTextCharFormat()
         style.setFontWeight(QFont.Bold)
         style.setForeground(QColor(color))
         cursor.insertText(name, style)
-        cursor.insertText("\n", QTextCharFormat())
+        cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
         self.transcript.setTextCursor(cursor)
         self.transcript.ensureCursorVisible()
 
@@ -148,6 +170,17 @@ class Assistant(QWidget):
         cursor = QTextCursor(self.transcript.document())
         cursor.movePosition(QTextCursor.End)
         cursor.insertText(text)
+        if follow:
+            bar.setValue(bar.maximum())
+
+    def format_answer(self, markdown):
+        # Keep streaming literal until the last fence or table row has arrived.
+        bar = self.transcript.verticalScrollBar()
+        follow = bar.value() == bar.maximum()
+        cursor = QTextCursor(self.transcript.document())
+        cursor.setPosition(self.answer_start)
+        cursor.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
+        cursor.insertMarkdown(markdown, QTextDocument.MarkdownDialectGitHub | QTextDocument.MarkdownNoHTML)
         if follow:
             bar.setValue(bar.maximum())
 
@@ -174,6 +207,7 @@ class Assistant(QWidget):
                 self.status.setText("Responding…")
                 self.append(value)
             elif event == "done":
+                self.format_answer(value)
                 self.history.extend([{"role": "user", "content": self.pending},
                                      {"role": "assistant", "content": value}])
                 self.pending = None

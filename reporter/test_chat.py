@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
+    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from dashboard import QApplication, Dashboard
 except ModuleNotFoundError as exc:
@@ -60,6 +61,43 @@ class ChatTests(unittest.TestCase):
     def send(self, text):
         self.panel.prompt.setPlainText(text)
         self.panel.send.click()
+
+    def test_composer_and_markdown_history(self):
+        panel = self.panel
+        prompt = panel.prompt
+        prompt.setFocus()
+        QTest.keyClick(prompt, Qt.Key_Return)
+        self.assertIsNone(panel.model)
+        QTest.keyClicks(prompt, "**Alder**")
+        QTest.keyClick(prompt, Qt.Key_Return, Qt.ShiftModifier)
+        QTest.keyClicks(prompt, "Idle")
+        self.assertEqual(prompt.toPlainText(), "**Alder**\nIdle")
+        self.assertIsNone(panel.model)
+        self.requests.side_effect = lambda *a, **k: stream(b"**Status**: idle")
+        QTest.keyClick(prompt, Qt.Key_Return)
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertEqual(panel.history[0]["content"], "**Alder**\nIdle")
+        self.assertEqual(panel.history[1]["content"], "**Status**: idle")
+        text = panel.transcript.toPlainText()
+        self.assertIn("**Alder**", text)
+        self.assertIn("Status: idle", text)
+        self.assertNotIn("**Status**", text)
+        self.assertGreater(panel.transcript.document().find("Status").charFormat().fontWeight(), 500)
+        QTest.keyClicks(prompt, "More")
+        QTest.keyClick(prompt, Qt.Key_Enter)
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(panel.transcript.toPlainText().count("Status: idle"), 2)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][2]["content"], "**Status**: idle")
+
+    def test_markdown_table_and_no_html(self):
+        panel = self.panel
+        self.requests.side_effect = lambda *a, **k: stream(
+            b"<b>Literal</b>\\n\\n|Area|State|\\n|---|---|\\n|Alder|Idle|")
+        self.send("Compare")
+        self.wait(lambda: len(panel.history) == 2)
+        doc = panel.transcript.document()
+        self.assertIn("<b>Literal</b>", doc.toPlainText())
+        self.assertIsNotNone(doc.find("Alder").currentTable())
 
     def test_unload_reload_idle_and_new_chat(self):
         panel = self.panel
