@@ -10,6 +10,7 @@ from threading import Thread
 from unittest.mock import call, patch
 
 import inference_trial as trial
+from inference_process import _child
 
 
 class TrialTests(unittest.TestCase):
@@ -55,7 +56,8 @@ class TrialTests(unittest.TestCase):
                 self.assertIn("Initial TTFT", out.getvalue())
                 self.assertNotIn("partial", out.getvalue())
 
-    @patch("inference_trial.subprocess.Popen")
+    @patch("inference_process.subprocess.Popen")
+    @patch("inference_trial.owned_process", _child)
     def test_cleanup_timeout(self, popen):
         child = popen.return_value
         child.poll.return_value = None
@@ -113,8 +115,9 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(requests[1]["messages"][-2]["content"], "Idle")
         self.assertEqual(len(requests), 2)
 
-    @patch("inference_trial.subprocess.Popen")
+    @patch("inference_trial.owned_process")
     def test_unified_cli_owns_one_child(self, popen):
+        popen.return_value.__enter__.return_value = popen.return_value
         popen.return_value.poll.return_value = 1
         with self.assertRaisesRegex(RuntimeError, "exited"):
             with trial.server("llama.EXE", Path("example.gguf"), None, 4096, "Vulkan0"):
@@ -125,7 +128,8 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(command[command.index("--reasoning-budget") + 1], "512")
         self.assertEqual(command[-2:], ["--device", "Vulkan0"])
 
-    @patch("inference_trial.subprocess.Popen")
+    @patch("inference_process.subprocess.Popen")
+    @patch("inference_trial.owned_process", _child)
     def test_cleanup_after_failure(self, popen):
         popen.return_value.poll.return_value = None
         with patch("inference_trial.request", side_effect=ValueError("bad response")):
@@ -135,8 +139,9 @@ class TrialTests(unittest.TestCase):
         popen.return_value.terminate.assert_called_once()
         popen.return_value.wait.assert_called_once_with(timeout=5)
 
-    @patch("inference_trial.subprocess.Popen")
+    @patch("inference_trial.owned_process")
     def test_policy_error(self, popen):
+        popen.return_value.__enter__.return_value = popen.return_value
         popen.return_value.poll.return_value = popen.return_value.returncode = -1058471934
         with self.assertRaisesRegex(RuntimeError, "Code Integrity"):
             with trial.server("example", Path("example.gguf"), None, 4096):
