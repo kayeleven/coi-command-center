@@ -174,13 +174,7 @@ class Assistant(QWidget):
         self.send = QPushButton("Send")
         self.send.setObjectName("open")
         self.send.clicked.connect(self.submit)
-        actions = QVBoxLayout()
-        actions.addWidget(self.send)
-        self.investigate = QPushButton("Investigate")
-        self.investigate.setToolTip("Ask the model to look up up to three products in the pinned capture before answering.")
-        self.investigate.clicked.connect(lambda: self.submit(investigate=True))
-        actions.addWidget(self.investigate)
-        row.addLayout(actions)
+        row.addWidget(self.send)
         self.prompt.submitted.connect(self.submit)
         self.controls()
 
@@ -188,7 +182,6 @@ class Assistant(QWidget):
         busy = self.pending is not None
         closing = self.model is not None and self.model.stop.is_set()
         self.send.setEnabled(not busy and not closing and bool(self.prompt.toPlainText().strip()))
-        self.investigate.setEnabled(self.send.isEnabled() and self.evidence.latest is not None)
         self.prompt.setReadOnly(busy)
         self.prompt.setAcceptDrops(False)
         self.prompt.viewport().setAcceptDrops(False)
@@ -210,7 +203,7 @@ class Assistant(QWidget):
         if self.model and not self.model.stop.is_set() and self.pending is None and self.interval.currentData():
             self.idle.start(self.interval.currentData())
 
-    def submit(self, *, investigate=False):
+    def submit(self):
         if not self.send.isEnabled():
             return
         self.idle.stop()
@@ -219,9 +212,7 @@ class Assistant(QWidget):
         self.prompt.clear()
         self.evidence.begin()
         brief = self.evidence.pinned
-        self.investigation = brief if investigate else None
-        name = "Investigate" if investigate else "You"
-        self.speaker(f"{name}  •  B{brief.number}" if brief else "You", "#ffbb54")
+        self.speaker(f"You  •  B{brief.number}" if brief else "You", "#ffbb54")
         self.append(self.pending)
         self.speaker("Assistant", "#62cbbb")
         self.answer_start = self.transcript.textCursor().position()
@@ -234,9 +225,9 @@ class Assistant(QWidget):
         self.controls()
 
     def ask(self):
-        self.status.setText("Selecting products…" if self.investigation else "Thinking…")
-        self.model.send(self.evidence.messages(self.history, self.pending), self.investigation)
-        self.investigation = None
+        brief = self.evidence.pinned
+        self.status.setText("Checking whether product details are needed…" if brief else "Thinking…")
+        self.model.send(self.evidence.messages(self.history, self.pending), brief)
 
     def speaker(self, name, color):
         cursor = QTextCursor(self.transcript.document())
@@ -330,7 +321,6 @@ class Assistant(QWidget):
                 self.unload()
 
     def failed(self, message):
-        self.investigation = None
         bar = self.transcript.verticalScrollBar()
         follow = self.pending is not None and bar.value() == bar.maximum()
         if self.pending is not None:

@@ -68,8 +68,9 @@ class LocalModel:
                 evidence = investigate(request, self.port, self.key, investigation, messages)
                 if self.stop.is_set():
                     return
-                self.events.put(("lookup", evidence))
-                messages = [*messages[:-1], attach_lookup(messages[-1], evidence)]
+                if evidence:
+                    self.events.put(("lookup", evidence))
+                    messages = [*messages[:-1], attach_lookup(messages[-1], evidence)]
             payload = dict(messages=[{"role": "system", "content": SYSTEM}, *messages],
                            chat_template_kwargs={"enable_thinking": False},
                            stream=True, stream_options={"include_usage": True}, max_tokens=2048)

@@ -54,7 +54,8 @@ class ChatTests(unittest.TestCase):
     def setUp(self):
         self.config = self.mocked("chat.configuration", return_value=("server", Path("model.gguf"), None, None))
         self.server = self.mocked("chat.server", side_effect=synthetic_server)
-        self.requests = self.mocked("chat.request", side_effect=lambda *a, **k: stream())
+        self.requests = self.mocked("chat.request", side_effect=lambda port, path, payload, **kw:
+                                    stream() if payload["stream"] else selection([]))
         self.window = Dashboard()
         self.addCleanup(self.window.close)
         self.window.show()
@@ -75,14 +76,13 @@ class ChatTests(unittest.TestCase):
     def test_investigation_uses_pin_and_replays_inspectable_results(self):
         w, panel = self.window, self.panel
         panel.prompt.setPlainText("Check iron and coal")
-        self.assertFalse(panel.investigate.isEnabled())
         first = island_snapshot()
         first["game"]["gameId"] = "private-save"
         del first["history_monthly"]["products"]["Product_Coal"]["dumped"]
         w.display_capture(first, filename="private-file.zip")
-        self.assertTrue(panel.investigate.isEnabled())
-        self.requests.side_effect = [selection(["IRON", "Coal", "missing"]), stream(), stream()]
-        panel.investigate.click()
+        self.requests.side_effect = [selection(["IRON", "Coal", "missing"]), stream(),
+                                     selection(["Iron"]), stream()]
+        panel.send.click()
         newer = island_snapshot()
         newer["stats"]["products"]["Product_Iron"]["quantity"] = 777
         w.display_capture(newer, captured_at=2)
@@ -108,17 +108,34 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(dialog.findChild(QPlainTextEdit).toPlainText(), evidence)
         panel.release.click()
         self.wait(lambda: panel.model is None)
-        self.send("Continue")
+        panel.prompt.setPlainText("And iron now?")
+        QTest.keyClick(panel.prompt, Qt.Key_Return)
         self.wait(lambda: len(panel.history) == 4)
         self.assertEqual(self.requests.call_args.args[2]["messages"][1], prompt)
+        self.assertIn("Iron total: 777", panel.evidence.lookups[2])
+        self.assertIn("B2", panel.evidence.lookups[2])
+        self.assertIn(panel.evidence.latest.text, self.requests.call_args_list[2].args[2]["messages"][-1]["content"])
         panel.clear.click()
         self.assertFalse(panel.evidence.lookups)
+
+    def test_auto_selection_can_skip_lookup_and_chat_only_skips_selection(self):
+        self.send("Hi")
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.assertEqual(self.requests.call_count, 1)
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.send("Explain your role")
+        self.wait(lambda: len(self.panel.history) == 4)
+        self.assertEqual(self.requests.call_count, 3)
+        self.assertFalse(self.panel.evidence.lookups)
+        sent = self.requests.call_args.args[2]["messages"][-1]["content"]
+        self.assertIn(self.panel.evidence.latest.text, sent)
+        self.assertNotIn("[Product evidence", sent)
 
     def test_investigation_keeps_coverage_with_exact_product_and_basis(self):
         self.window.display_capture(island_snapshot(), captured_at=1)
         self.requests.side_effect = [selection(["Iron", "Copper"]), stream()]
         self.panel.prompt.setPlainText("Compare iron and copper")
-        self.panel.investigate.click()
+        self.panel.send.click()
         self.wait(lambda: len(self.panel.history) == 2)
         evidence = self.panel.evidence.lookups[0]
         self.assertIn("Iron 6.6 months at recent net draw", evidence)
@@ -135,7 +152,7 @@ class ChatTests(unittest.TestCase):
         self.window.display_capture(first, filename="first.zip")
         self.requests.side_effect = [selection(["Iron", "Water"]), stream()]
         self.panel.prompt.setPlainText("Check Iron and Water")
-        self.panel.investigate.click()
+        self.panel.send.click()
         self.wait(lambda: len(self.panel.history) == 2)
         evidence = self.panel.evidence.lookups[0]
         self.assertIn("unknown (ambiguous name)", evidence)
@@ -148,11 +165,11 @@ class ChatTests(unittest.TestCase):
         self.requests.side_effect = [selection(["A", "B", "C", "D"]),
                                      selection(["Iron"]), stream(b"cut", b"length")]
         panel.prompt.setPlainText("Check iron")
-        panel.investigate.click()
+        panel.send.click()
         self.wait(lambda: panel.pending is None)
         self.assertIn("Invalid product selection", panel.error.text())
         self.assertEqual(self.requests.call_count, 1)
-        panel.investigate.click()
+        panel.send.click()
         self.wait(lambda: panel.pending is None)
         self.assertEqual(self.requests.call_count, 3)
         self.assertFalse(panel.evidence.lookups)
@@ -188,15 +205,15 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(evidence.pinned, brief)
         self.assertIn("75%", evidence.latest.text)
         self.assertNotIn("75%", brief.text)
-        self.assertTrue(evidence.adopt.isVisible())
+        self.assertIn(evidence.latest.label, evidence.label.text())
         w.reading.setText("0")
         self.wait(lambda: evidence.latest is brief)
-        self.assertFalse(evidence.adopt.isVisible())
+        self.assertIn(brief.label, evidence.label.text())
         w.display_capture(snapshot(), filename="other.zip")
         w.reading.setText("0")
         self.wait(lambda: evidence.latest.summary == brief.summary)
         self.assertIsNot(evidence.latest, brief)
-        self.assertTrue(evidence.adopt.isVisible())
+        self.assertIn(evidence.latest.label, evidence.label.text())
         panel.clear.click()
         self.assertIsNone(evidence.pinned)
         self.assertEqual(evidence.attachments, {})
@@ -213,7 +230,7 @@ class ChatTests(unittest.TestCase):
         QTest.qWait(400)
         self.assertIsNone(evidence.latest.summary.reserve)
 
-    def test_refresh_during_load_and_explicit_adoption(self):
+    def test_refresh_during_load_updates_next_turn_after_unload(self):
         w, panel = self.window, self.panel
         evidence = panel.evidence
         first = island_snapshot()
@@ -232,7 +249,8 @@ class ChatTests(unittest.TestCase):
         newer["stats"]["products"]["Product_Iron"]["quantity"] = 300
         w.display_capture(newer, captured_at=3)
         latest = evidence.latest
-        self.assertFalse(evidence.adopt.isEnabled())
+        self.assertIn(brief.label, evidence.label.text())
+        self.assertIn(latest.label, evidence.label.text())
         self.assertIn("Iron: 384 to 300 (-84)", latest.text)
         self.wait(lambda: len(panel.history) == 2)
         prompt = self.requests.call_args.args[2]["messages"][-1]["content"]
@@ -244,12 +262,13 @@ class ChatTests(unittest.TestCase):
         self.wait(lambda: len(panel.history) == 4)
         sent = self.requests.call_args.args[2]["messages"]
         self.assertEqual(sent[1]["content"], prompt)
-        self.assertEqual(sent[-1]["content"], "Follow up")
-        evidence.adopt.click()
+        self.assertIn(latest.text, sent[-1]["content"])
+        self.assertNotIn(brief.text, sent[-1]["content"])
+        self.assertIs(evidence.pinned, latest)
         self.send("Reassess")
         self.wait(lambda: len(panel.history) == 6)
         sent = self.requests.call_args.args[2]["messages"]
-        self.assertIn(latest.text, sent[-1]["content"])
+        self.assertEqual(sent[-1]["content"], "Reassess")
         self.assertEqual(list(evidence.attachments.values()), [brief, latest])
         self.assertIn("You  •  B1", panel.transcript.toPlainText())
         self.assertIn("You  •  B2", panel.transcript.toPlainText())

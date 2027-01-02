@@ -33,9 +33,6 @@ class BriefPanel(QWidget):
         self.inspect = QPushButton("View evidence")
         self.inspect.clicked.connect(self.show_evidence)
         row.addWidget(self.inspect)
-        self.adopt = QPushButton("Use latest")
-        self.adopt.clicked.connect(self.pin)
-        row.addWidget(self.adopt)
         self.update_label()
 
     def capture(self, summary, same_tick=False):
@@ -65,33 +62,23 @@ class BriefPanel(QWidget):
             self.commit_observation()
 
     def update_label(self):
-        newer = self.pinned is not None and self.latest != self.pinned
         self.inspect.setVisible(self.latest is not None)
-        self.adopt.setVisible(newer)
-        self.adopt.setEnabled(not self.busy)
-        if self.pinned:
-            text = f"Pinned  •  {self.pinned.label}"
-            if newer:
-                text += f"\nDashboard  •  {self.latest.label}"
-        elif self.latest:
-            text = f"Next message pins  •  {self.latest.label}"
+        if self.latest:
+            text = f"Next message  •  {self.latest.label}"
+            if self.busy and self.pinned != self.latest:
+                active = self.pinned.label if self.pinned else "Chat only"
+                text = f"Answering  •  {active}\n{text}"
         else:
             text = "Chat only. Capture live or open a snapshot to include an island brief."
         self.label.setText(text)
 
-    def pin(self):
+    def begin(self):
+        # Freeze the displayed capture for this turn before model loading or selection.
         self.flush_edits()
+        self.busy = True
         self.pin_on_current_capture = self.latest is not None
         self.pinned = self.latest
         self.update_label()
-
-    def begin(self):
-        self.flush_edits()
-        self.busy = True
-        if not self.pinned:
-            self.pin()
-        else:
-            self.update_label()
 
     def finish(self, index=None):
         if index is not None and self.pinned and self.pinned not in self.attachments.values():
@@ -138,7 +125,7 @@ class BriefPanel(QWidget):
         view.setAccessibleName("Evidence sent with the first message for this brief")
         layout.addWidget(selector)
         layout.addWidget(view)
-        briefs = dict.fromkeys([self.pinned, self.latest, *reversed(self.attachments.values())])
+        briefs = dict.fromkeys([self.latest, self.pinned, *reversed(self.attachments.values())])
         for brief in briefs:
             if brief:
                 selector.addItem(brief.label, brief.text)
