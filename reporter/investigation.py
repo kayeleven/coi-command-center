@@ -1,21 +1,39 @@
 """Bounded local selection and lookup of product evidence from one pinned brief."""
 import json
+import re
 
 
 class InvalidSelection(ValueError):
     pass
 
 
-def investigate(request, port, key, brief, messages):
-    catalog = sorted({label for label, _ in brief.summary.products if label}, key=str.casefold)
-    if not catalog:
-        return None
+def inventory_name(question, catalog):
+    """Resolve a single stock question against this capture, never the attached prompt."""
+    text = " ".join(question.casefold().split()).rstrip("?.! ")
+    match = re.fullmatch(
+        r"how (?:much|many) (.+?) do (?:i|we) (?:currently )?have(?: right now| now| in stock)?",
+        text,
+    )
+    term = match.group(1) if match else text
+    labels = {label.casefold() for label in catalog}
+    if term in labels:
+        return term
+    # Only resolve known shorthand or a complete plural, never a substring
+    # such as Copper inside Copper ore.
+    aliases = {"concrete": "concrete slab", "potatoes": "potato"}
+    singular = aliases.get(term, term.removesuffix("s"))
+    if singular in labels:
+        return singular
+
+
+def select_products(request, port, key, catalog, messages):
     schema = {"type": "object", "required": ["products"], "additionalProperties": False,
               "properties": {"products": {"type": "array", "maxItems": 3,
                                           "items": {"type": "string", "enum": catalog}}}}
     instruction = (
         "Decide whether the last question needs more evidence from the latest brief. "
         "Select up to three products for stock, coverage or recent monthly flow details. "
+        "A missing quantity in the brief is a reason to look up the matching catalog product. "
         'Return {"products":[]} for general chat or when the current brief already answers the question. '
         "Earlier briefs and lookups are historical context only. "
         "Use exact names from the current catalog. If no product fits, return an empty list. "
@@ -41,6 +59,15 @@ def investigate(request, port, key, brief, messages):
         except (ValueError, TypeError, IndexError, KeyError) as exc:
             raise InvalidSelection("Invalid product selection. Try naming one to three products.") from exc
 
+    return names
+
+
+def investigate(request, port, key, brief, messages, question):
+    catalog = sorted({label for label, _ in brief.summary.products if label}, key=str.casefold)
+    if not catalog:
+        return None
+    direct = inventory_name(question, catalog)
+    names = [direct] if direct else select_products(request, port, key, catalog, messages)
     if not names:
         return None
 

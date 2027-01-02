@@ -227,7 +227,7 @@ class Assistant(QWidget):
     def ask(self):
         brief = self.evidence.pinned
         self.status.setText("Checking whether product details are needed…" if brief else "Thinking…")
-        self.model.send(self.evidence.messages(self.history, self.pending), brief)
+        self.model.send(self.evidence.messages(self.history, self.pending), brief, self.pending)
 
     def speaker(self, name, color):
         cursor = QTextCursor(self.transcript.document())

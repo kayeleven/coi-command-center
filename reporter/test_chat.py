@@ -150,6 +150,40 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("Copper ore", evidence)
         self.assertNotIn("9.2 months", evidence)
 
+    def test_direct_inventory_questions_skip_model_selection_in_fresh_chats(self):
+        first = island_snapshot()
+        first["products"]["products"][-2]["name"] = "Concrete slab"
+        first["products"]["products"][-1]["name"] = "Potato"
+        self.window.display_capture(first, captured_at=1)
+        for question, expected in [
+            ("How much concrete do I have?", "Concrete slab total: 291"),
+            ("How many concrete slabs do I have?", "Concrete slab total: 291"),
+            ("Concrete slabs?", "Concrete slab total: 291"),
+            ("How many potatos do I have?", "Potato total: 1,220"),
+            ("How many potatoes do we have?", "Potato total: 1,220"),
+            ("How much copper do I have?", "Copper total: 82"),
+        ]:
+            with self.subTest(question=question):
+                self.requests.reset_mock()
+                self.send(question)
+                self.wait(lambda: len(self.panel.history) == 2)
+                self.assertEqual(self.requests.call_count, 1)
+                lookup = self.panel.evidence.lookups[0]
+                self.assertIn(expected, lookup)
+                self.assertNotIn("Copper ore", lookup)
+                sent = self.requests.call_args.args[2]["messages"][-1]["content"]
+                self.assertIn(lookup, sent)
+                self.assertTrue(sent.endswith(question))
+                self.panel.clear.click()
+
+    def test_inventory_match_respects_capture_names(self):
+        from investigation import inventory_name
+        self.assertEqual(inventory_name("How much concrete do I have?", ["Concrete", "Concrete slab"]),
+                         "concrete")
+        self.assertIsNone(inventory_name("How much concrete do I have?", ["Concrete mixer"]))
+        self.assertIsNone(inventory_name("How much copper do I have?", ["Copper ore"]))
+        self.assertIsNone(inventory_name("How do I make concrete slabs?", ["Concrete slab"]))
+
     def test_selector_gets_only_turn_catalog_and_answer_gets_only_lookup(self):
         first = island_snapshot()
         first["products"]["products"][-2]["name"] = "Concrete slab"
