@@ -79,23 +79,53 @@ class LocalModel:
         call = ProductCall()
         if tool:
             payload.update(tools=[tool], tool_choice=choice, parallel_tool_calls=False)
-        with request(self.port, "/v1/chat/completions", payload, key=self.key) as response:
-            result = read_stream(response, lambda text: self.events.put(("text", text)),
-                                 call.add if tool and choice != "none" else None)
+
+        visible = False
+
+        def show_text(text):
+            nonlocal visible
+            visible = True
+            self.events.put(("text", text))
+
+        try:
+            with request(self.port, "/v1/chat/completions", payload, key=self.key) as response:
+                result = read_stream(response, show_text, call.add if tool and choice != "none" else None)
+        except (InvalidSelection, ContextFull):
+            raise
+        except (RuntimeError, OSError, HTTPException, ValueError) as exc:
+            if call.started:
+                raise InvalidSelection from exc
+            if visible:
+                raise RuntimeError("Answer interrupted. Resend your message to try again.") from exc
+            raise
         if call.started and not result.tool_call:
             raise InvalidSelection
         return result, call
 
-    def investigate(self, messages, brief, question):
-        catalog = sorted({label for label, _ in brief.summary.products if label}, key=str.casefold)
-        tool = product_tool(catalog)
+    def investigate(self, messages, brief, question, catalog, tool):
         results = []
         remaining = 3
         context = messages
-        required = planning_products(question, catalog)
+        matched = planning_products(question, catalog)
+        required, omitted = matched[:remaining], matched[remaining:]
+        notice = ""
+        if omitted:
+            notice = "Three-product limit. Not checked: " + ", ".join(omitted)
+            self.events.put(("notice", notice))
         if required:
             hint = "Inspect these catalog matches first: " + ", ".join(required)
+            if notice:
+                hint += "\n" + notice
             context = [*messages[:-1], {"role": "user", "content": messages[-1]["content"] + "\n\n" + hint}]
+
+        def record_lookup(names):
+            evidence = product_lookup(brief, names)
+            if notice and not results:
+                evidence += "\n" + notice
+            results.append(evidence)
+            self.events.put(("lookup", "\n\n".join(results)))
+            return evidence
+
         for round_index in range(3):
             if self.stop.is_set():
                 return
@@ -111,29 +141,32 @@ class LocalModel:
                         raise InvalidSelection
                     return result
                 names = call.resolve(catalog, remaining)
-                if not set(required).issubset(names):
+                missing = [name for name in required if name not in names]
+                # Reserve room for named products before accepting optional ones.
+                if (set(names).intersection(omitted) or (required and missing == required)
+                        or len(missing) > remaining - len(names) or (round_index and missing)):
                     raise InvalidSelection
-            except (RuntimeError, OSError, HTTPException, ValueError):
+            except InvalidSelection:
                 if required:
-                    results.append(product_lookup(brief, required))
-                    self.events.put(("lookup", results[0]))
+                    record_lookup(required)
                     warning = "Tool call failed. Using the named products from the capture."
                 else:
                     warning = "Product lookup failed. Using available evidence only."
                 self.events.put(("skipped", warning))
                 break
-            required = []
+            required = missing
             remaining -= len(names)
-            evidence = product_lookup(brief, names)
-            results.append(evidence)
-            self.events.put(("lookup", "\n\n".join(results)))
+            evidence = record_lookup(names)
+            # The next-call hint is transient. Keep it out of completed evidence.
+            if required:
+                evidence += "\nStill to inspect: " + ", ".join(required)
             context = [*context, *call.messages(evidence)]
 
-        # A rejected tool request gets one plain retry using only validated results.
+        # Keep the template prefix stable when disabling further tool calls.
         if results:
             messages = [*messages[:-1], attach_lookup(messages[-1], "\n\n".join(results))]
         if not self.stop.is_set():
-            return self.complete(messages)[0]
+            return self.complete(messages, tool, "none")[0]
 
     def _stream(self, messages, investigation, question):
         try:
@@ -141,14 +174,16 @@ class LocalModel:
             if self.stop.is_set():
                 return
             if investigation and investigation.summary.products:
-                direct = inventory_name(question, [name for name, _ in investigation.summary.products])
+                catalog = sorted({label for label, _ in investigation.summary.products if label}, key=str.casefold)
+                tool = product_tool(catalog)
+                direct = inventory_name(question, catalog)
                 if direct:
                     evidence = product_lookup(investigation, [direct])
                     self.events.put(("lookup", evidence))
                     messages[-1] = attach_lookup(messages[-1], evidence)
-                    result, _ = self.complete(messages)
+                    result, _ = self.complete(messages, tool, "none")
                 else:
-                    result = self.investigate(messages, investigation, question)
+                    result = self.investigate(messages, investigation, question, catalog, tool)
             else:
                 result, _ = self.complete(messages)
             if self.stop.is_set() or result is None:

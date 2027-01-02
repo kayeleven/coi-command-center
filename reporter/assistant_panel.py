@@ -294,6 +294,9 @@ class Assistant(QWidget):
             elif event == "ready":
                 self.status.setToolTip(value)
                 self.ask()
+            elif event == "notice":
+                self.error.setText(value)
+                self.error.show()
             elif event in ("skipped", "lookup"):
                 self.preview.stop()
                 self.partial.clear()
@@ -302,7 +305,7 @@ class Assistant(QWidget):
                     self.evidence.pending_lookup = value
                     self.status.setText("Product lookup in View evidence • Thinking…")
                     continue
-                self.error.setText(value)
+                self.error.setText(value if self.error.isHidden() else self.error.text() + "\n" + value)
                 self.error.show()
             elif event == "text":
                 self.status.setText("Responding…")

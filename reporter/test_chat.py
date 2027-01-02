@@ -160,6 +160,54 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(evidence, result["content"] + "\n\n" + final["messages"][-1]["content"])
         self.assertEqual(self.panel.history[-1]["content"], "Check demand")
 
+    def test_partial_planning_calls_and_fourth_product_notice(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["Iron"]), selection(["Coal", "Copper"], call_id="second"),
+                                     stream(), stream()]
+        self.send("Can iron, coal, copper and diesel support an expansion?")
+        self.wait(lambda: len(self.panel.history) == 2)
+        first, second, final = [call.args[2] for call in self.requests.call_args_list]
+        self.assertEqual([p["tool_choice"] for p in (first, second, final)], ["required", "required", "none"])
+        self.assertIn("Still to inspect: Coal, Copper", second["messages"][-1]["content"])
+        notice = "Three-product limit. Not checked: Diesel"
+        self.assertIn(notice, self.panel.error.text())
+        self.assertTrue(self.panel.error.isVisible())
+        self.assertNotIn("failed", self.panel.error.text())
+        self.assertIn(notice, first["messages"][-1]["content"])
+        self.assertIn(notice, self.panel.evidence.lookups[0])
+        self.assertNotIn("Diesel total:", self.panel.evidence.lookups[0])
+        self.assertNotIn("Still to inspect", self.panel.evidence.lookups[0])
+        self.send("How much diesel do I have?")
+        self.wait(lambda: len(self.panel.history) == 4)
+        direct = self.requests.call_args.args[2]
+        self.assertEqual(direct["tools"], first["tools"])
+        self.assertEqual(direct["tool_choice"], "none")
+        self.assertFalse(self.panel.error.isVisible())
+
+    def test_partial_then_invalid_preserves_evidence_and_budget(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["Iron"]), selection(["Water"]), stream()]
+        self.send("Can iron and coal support an expansion?")
+        self.wait(lambda: len(self.panel.history) == 2)
+        evidence = self.panel.evidence.lookups[0]
+        self.assertEqual(evidence.count("Iron total:"), 1)
+        self.assertEqual(evidence.count("Coal total:"), 1)
+        self.assertNotIn("Water total:", evidence)
+        self.assertIn(evidence, self.requests.call_args.args[2]["messages"][-1]["content"])
+        self.assertIn("Tool call failed", self.panel.error.text())
+
+    def test_interrupted_ordinary_answer_is_not_retried_as_lookup_failure(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [io.BytesIO(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n')]
+        self.send("Hello")
+        self.wait(lambda: self.panel.pending is None)
+        self.assertEqual(self.requests.call_count, 1)
+        self.assertIn("Answer interrupted", self.panel.error.text())
+        self.assertNotIn("lookup", self.panel.error.text())
+        self.assertIn("partial", self.panel.transcript.toPlainText())
+        self.assertFalse(self.panel.history)
+        self.assertEqual(self.panel.prompt.toPlainText(), "Hello")
+
     def test_stop_during_product_call_does_not_launch_followup(self):
         self.window.display_capture(island_snapshot(), captured_at=1)
         entered, release, finished = Event(), Event(), Event()
@@ -194,7 +242,8 @@ class ChatTests(unittest.TestCase):
         self.assertIn("Diesel total: 205", evidence)
         self.assertNotIn("Water total:", evidence)
         retry = self.requests.call_args.args[2]
-        self.assertNotIn("tools", retry)
+        self.assertEqual(retry["tool_choice"], "none")
+        self.assertEqual(retry["tools"], self.requests.call_args_list[0].args[2]["tools"])
         self.assertIn(evidence, retry["messages"][-1]["content"])
 
     def test_misdirected_planning_call_preserves_named_product(self):
@@ -205,7 +254,7 @@ class ChatTests(unittest.TestCase):
         self.assertIn("Tool call failed", self.panel.error.text())
         self.assertIn("Diesel total: 205", self.panel.evidence.lookups[0])
         self.assertNotIn("Coal total:", self.panel.evidence.lookups[0])
-        self.assertNotIn("tools", self.requests.call_args.args[2])
+        self.assertEqual(self.requests.call_args.args[2]["tool_choice"], "none")
 
     def test_planning_matches_distinguish_ore_and_ambiguous_spelling(self):
         from investigation import planning_products

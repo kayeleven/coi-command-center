@@ -44,7 +44,7 @@ def planning_products(question, catalog):
         candidates = swaps.intersection(labels)
         if len(candidates) == 1:
             hits[match.start()] = labels[candidates.pop()]
-    return list(dict.fromkeys(hits[i] for i in sorted(hits)))[:3]
+    return list(dict.fromkeys(hits[i] for i in sorted(hits)))
 
 
 def product_tool(catalog):
