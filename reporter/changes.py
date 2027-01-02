@@ -5,6 +5,7 @@ from typing import Optional
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHeaderView, QHBoxLayout, QTableWidgetItem, QVBoxLayout, QWidget
 
+from island_brief import comparison
 from island import Inspections, Priorities, Quantity, heading, table
 from maintenance import game_dates
 
@@ -88,6 +89,7 @@ class Changes(QWidget):
     def __init__(self):
         super().__init__()
         self.previous = self.latest = None
+        self.baseline = "No earlier distinct live tick available."
         self.pending_positions = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 12, 0, 0)
@@ -182,6 +184,14 @@ class Changes(QWidget):
         self.spacer.setVisible(status is not None)
         self.products.setRowCount(0)
         if status:
+            if game is None:
+                self.brief_lines = ("Archive. No live comparison.",)
+            else:
+                # A repeat of the baseline tick changes the refresh hint only.
+                if not (last and self.latest and last.session == self.latest.session
+                        and last.tick == self.latest.tick and last.date == self.latest.date):
+                    self.baseline = status
+                self.brief_lines = (self.baseline,)
             self.pending_positions = None
             self.alerts.clear()
             self.interval.setText(status)
@@ -197,6 +207,7 @@ class Changes(QWidget):
         messages = delta.messages()
         self.alerts.set_findings(messages)
         rows = inventory_changes(before.inventory, now.inventory)
+        self.brief_lines = comparison(before, rows, delta)
         summary = ("Changed or incomplete inventory   •   Change since the previous live capture"
                    if rows else "No changes in total or stored inventory.")
         self.summary.setText(summary)

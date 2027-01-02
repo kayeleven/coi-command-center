@@ -1,0 +1,123 @@
+"""Bounded, immutable chat evidence derived from the dashboard's displayed results."""
+from dataclasses import dataclass
+from typing import Optional
+
+from diagnostics import recent_completed
+from maintenance import game_dates, show
+
+
+def short(value, limit=240):
+    text = " ".join(str(value).split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def sample(items, count):
+    lines = [short(item) for item in items[:count]]
+    if len(items) > count:
+        lines.append(f"{len(items) - count} more omitted.")
+    return lines
+
+
+def comparison(before, rows, delta):
+    date = game_dates(before.date)[0]
+    lines = [f"Changes since LIVE {date}, tick {before.tick:,} (same timeline)."]
+    lines += sample(delta.messages(), 3)
+    if delta.removed and not any("does not confirm service recovery" in line for line in lines):
+        lines.append("A finding leaving the list does not prove recovery.")
+    known = [row for row in rows if row[3] is not None and row[3] != 0]
+    largest = sorted(known, key=lambda row: -abs(row[3]))[:5]
+    if largest:
+        lines.append("Largest measured total inventory changes, not production rates:")
+        for name, old, new, change, *_ in largest:
+            lines.append(f"{short(name, 60)}: {show(old)} to {show(new)} ({change:+,})")
+    else:
+        lines.append("No measured total changes." if rows else "No changes in total or stored inventory.")
+    if any(row[3] is None or row[6] is None for row in rows):
+        lines.append("Some inventory comparisons are unknown.")
+    return tuple(lines)
+
+
+@dataclass(frozen=True)
+class Summary:
+    source: str
+    body: str
+    reserve: Optional[float]
+
+
+@dataclass(frozen=True)
+class Brief:
+    number: int
+    summary: Summary
+
+    @property
+    def label(self):
+        return f"B{self.number} • {self.summary.source}"
+
+    @property
+    def text(self):
+        value = self.summary.reserve
+        reserve = "unknown" if value is None else f"{value:g}%"
+        return (f"{self.label}\nMaintenance reserve at capture (player observation): {reserve}\n"
+                f"{self.summary.body}")
+
+
+def measured_history(series, count):
+    samples = recent_completed(series if isinstance(series, list) else [], count)
+    return [value if type(value) in (int, float) else None for value in samples]
+
+
+def summarize(report, live, paused, inventory, monthly, findings, changes):
+    mode = "Archive"
+    if live:
+        mode = "Live"
+        if isinstance(paused, bool):
+            mode += " (paused)" if paused else " (running)"
+    source = f"{mode} • {report.date} • tick {show(report.tick)}"
+    lines = ["Ranked Island checks (inspection priorities, not confirmed causes)"]
+    lines.extend(sample(findings, 6))
+    materials = (*report.inputs, report.copper)
+    lines.extend(["", "Measured island totals at capture (quantity)"])
+    lines.extend(f"{item.name} total: {show(item.total)}" for item in materials)
+    lines.append("Stored quantities only (not the island totals)")
+    lines.extend(f"{item.name} stored: {show(item.stored)}" for item in materials)
+    months = [month for month in report.months if month != "—"]
+    if months:
+        lines.append("Island-wide flows by completed month: " + " / ".join(months))
+        lines.append("Current partial month excluded. Missing readings are unknown.")
+        keys = ("Product_Electronics", "Product_MechanicalParts", "Product_Copper")
+        for item, key in zip(materials, keys):
+            history = monthly.get(key, {})
+            for field, label in (("produced", "made"), ("consumed", "all uses"), ("dumped", "dumped")):
+                values = measured_history(history.get(field), len(months))
+                lines.append(f"{item.name} {label}: " + " / ".join(show(v) for v in values))
+        lines.append("Maintenance use by completed month: " + " / ".join(months))
+        for item in report.inputs:
+            values = report.history_values(item)[-len(months):]
+            lines.append(f"{item.name}: " + " / ".join(values))
+    else:
+        lines.append("No completed month. Flows unknown.")
+
+    lines.extend(["", "Research inputs (research consumption is a subset of all uses)"])
+    research = []
+    if months:
+        for key, history in monthly.items():
+            if not isinstance(history, dict):
+                continue
+            series = history.get("consumedByResearch")
+            if not isinstance(series, list):
+                continue
+            recent = measured_history(series, len(months))
+            if not any(n is not None and n > 0 for n in recent):
+                continue
+            name, total, _ = inventory.get(key, (key, None, None))
+            values = [show(n) for n in recent]
+            research.append(f"{short(name, 60)} total: {show(total)} at capture; research use only "
+                            + " / ".join(values))
+    if research:
+        lines.append("Recent positive use, completed months: " + " / ".join(months))
+        lines.extend(sample(sorted(research), 4))
+    else:
+        lines.append("No positive research use identified in available completed months. Demand unknown.")
+    lines.extend(["", *changes, "", "Coverage is selective. Unlisted products and services are unassessed.",
+                  "Totals cannot establish delivery, local buffers, facility counts or operation."])
+    return Summary(source, "\n".join(lines), report.reserve)

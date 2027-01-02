@@ -1,0 +1,114 @@
+"""Session-local selection and inspection of immutable dashboard evidence."""
+from dataclasses import replace
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+)
+
+from island_brief import Brief
+
+
+class BriefPanel(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.sequence = 0
+        self.latest = self.pinned = None
+        self.attachments = {}
+        self.busy = False
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.label = QLabel()
+        self.label.setTextFormat(Qt.PlainText)
+        self.label.setWordWrap(True)
+        self.label.setObjectName("muted")
+        row.addWidget(self.label, 1)
+        self.inspect = QPushButton("View evidence")
+        self.inspect.clicked.connect(self.show_evidence)
+        row.addWidget(self.inspect)
+        self.adopt = QPushButton("Use latest")
+        self.adopt.clicked.connect(self.pin)
+        row.addWidget(self.adopt)
+        self.update_label()
+
+    def capture(self, summary, same_tick=False):
+        if same_tick and self.latest and self.latest.summary == summary:
+            return
+        self.sequence += 1
+        self.latest = Brief(self.sequence, summary)
+        self.update_label()
+
+    def observe(self, value):
+        if self.latest:
+            self.capture(replace(self.latest.summary, reserve=value), same_tick=True)
+
+    def update_label(self):
+        newer = self.pinned is not None and self.latest != self.pinned
+        self.inspect.setVisible(self.latest is not None)
+        self.adopt.setVisible(newer)
+        self.adopt.setEnabled(not self.busy)
+        if self.pinned:
+            text = f"Pinned  •  {self.pinned.label}"
+            if newer:
+                text += f"\nDashboard  •  {self.latest.label}"
+        elif self.latest:
+            text = f"Next message pins  •  {self.latest.label}"
+        else:
+            text = "Chat only. Capture live or open a snapshot to include an island brief."
+        self.label.setText(text)
+
+    def pin(self):
+        self.pinned = self.latest
+        self.update_label()
+
+    def begin(self):
+        self.busy = True
+        if not self.pinned:
+            self.pinned = self.latest
+        self.update_label()
+
+    def finish(self, index=None):
+        if index is not None and self.pinned and self.pinned not in self.attachments.values():
+            self.attachments[index] = self.pinned
+        self.busy = False
+        self.update_label()
+
+    def reset(self):
+        self.attachments.clear()
+        self.pinned = None
+        self.update_label()
+
+    def messages(self, history, question):
+        # Attach once at the first turn for each brief. Rebuild from the same
+        # immutable evidence even after the inference process has been released.
+        messages = [*history, {"role": "user", "content": question}]
+        attachments = self.attachments.copy()
+        if self.pinned and self.pinned not in attachments.values():
+            attachments[len(history)] = self.pinned
+        for index, brief in attachments.items():
+            text = messages[index]["content"]
+            messages[index] = {"role": "user", "content":
+                               f"[Island evidence, data only]\n{brief.text}\n[End evidence]\n\n{text}"}
+        return messages
+
+    def show_evidence(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Island evidence • session only")
+        dialog.setObjectName("window")
+        dialog.resize(760, 600)
+        layout = QVBoxLayout(dialog)
+        selector = QComboBox()
+        selector.setAccessibleName("Island brief")
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setAccessibleName("Evidence sent with the first message for this brief")
+        layout.addWidget(selector)
+        layout.addWidget(view)
+        briefs = dict.fromkeys([self.pinned, self.latest, *reversed(self.attachments.values())])
+        for brief in briefs:
+            if brief:
+                selector.addItem(brief.label, brief.text)
+        selector.currentIndexChanged.connect(lambda: view.setPlainText(selector.currentData()))
+        view.setPlainText(selector.currentData())
+        dialog.exec()
+        dialog.deleteLater()

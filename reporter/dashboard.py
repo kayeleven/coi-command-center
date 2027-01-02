@@ -18,6 +18,7 @@ from assistant_panel import Assistant
 from coi import capture
 from changes import Changes
 from island import Island
+from island_brief import summarize
 from monitor import Notice, RefreshControl
 from maintenance import ACCESS, LIMIT, analyze, render, show
 
@@ -427,6 +428,10 @@ class Dashboard(QWidget):
             self.reading.setText(previous)
         else:
             self.refresh()
+        summary = summarize(self.report, live, game.get("isPaused"), inventory, self.island.monthly,
+                            self.island.alerts.messages, self.changes.brief_lines)
+        self.assistant.evidence.capture(summary, keep)
+        self.reading.textChanged.connect(self.update_observation)
         self.edit_guard.stop()
         if live:
             self.reading.textChanged.connect(lambda: self.edit_guard.start())
@@ -603,6 +608,9 @@ class Dashboard(QWidget):
         self.dial.reading = self.report.reserve
         self.dial.update()
         self.notes.setText("\n".join(f"•   {line}" for line in self.report.guidance) or "No additional checks suggested for this reading.")
+
+    def update_observation(self):
+        self.assistant.evidence.observe(self.report.reserve)
 
     def copy_report(self):
         if self.tabs.currentIndex() == 2:
