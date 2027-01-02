@@ -108,7 +108,7 @@ Investigate a maintenance outage from a saved capture, even with the game and mo
 
 ## Build order
 
-See the [project roadmap](docs/roadmap.md) for shipped milestones, the proposed next investigation, and longer-term plans for visual collaboration, model evaluation and persistent project memory.
+See the [project roadmap](docs/roadmap.md) for shipped milestones, the proposed next step of resuming an engineering discussion on the right save, evaluation during play and longer-term plans for history and visual collaboration.
 
 ## Regression tests
 

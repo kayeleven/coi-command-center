@@ -144,6 +144,8 @@ Run alongside the game without making the normal gameplay experience materially 
 
 Avoid coupling the product vision to a specific inference runtime, model, user-interface framework or tool schema. Local gameplay data and history remain under player control; do not silently transmit them to external services.
 
+A player focused on the game should be able to request a short briefing without switching windows. A consistent Assistant personality can make the conversation feel familiar while keeping the evidence and uncertainty clear. Speech should be optional, generated locally and easy to silence at any time. The same information should remain available as text.
+
 ### Player authority
 
 Keep game integration read-only. Command Center helps the player decide and understand; it does not autonomously manipulate the island.

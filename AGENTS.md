@@ -2,7 +2,7 @@
 
 ## Starting a session
 
-For milestone planning, read the [roadmap](docs/roadmap.md). If present, `Agents/milestone-4-handoff.md` adds local test observations and setup notes. Check the current branch, recent commits and issue or PR state before relying on a handoff.
+Use the [vision](docs/vision.md) for product direction and the [roadmap](docs/roadmap.md) for milestone planning. The roadmap takes precedence over local handoffs on sequencing. If present, `Agents/milestone-4-handoff.md` adds local test observations and setup notes. Check the current branch, recent commits and issue or PR state before relying on a handoff.
 
 ## Working agreements
 

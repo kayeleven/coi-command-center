@@ -15,7 +15,7 @@ See the [user guide](../README.md) for controls, [design principles](design.md) 
 | 1–3 | Read-only game collection, ZIP replay, offline reports and the Windows dashboard. Maintenance, Island and Changes expose diagnostics without loading a model. |
 | 4A | The standalone [inference trial](inference-trial.md) measures local startup, context use and streaming latency. |
 | 4B | Assistant streams local text chat. Unloading the model retains completed turns in the running app. |
-| 4C | Assistant attaches a dated island brief. **View evidence** lets the player inspect it without inference. |
+| 4C | Assistant attaches a dated island brief. When available, its validated Changes section compares the two latest distinct live ticks, showing the earlier date and tick, finding counts when comparable and up to five of the largest inventory changes. **View evidence** lets the player inspect it without inference. |
 | 4D so far | [Product investigation](https://github.com/kayeleven/coi-command-center/pull/32) and [native tool calls](https://github.com/kayeleven/coi-command-center/pull/34) expose total stock, stored quantities, up to three completed months of flows and calculated coverage. |
 
 **Send** and Enter use the latest displayed capture. Each answer keeps that capture through refreshes. A direct inventory question can bypass model selection. Other questions can use `inspect_products` twice for up to three products total. Switching saves keeps conversation history, so use **New chat** to isolate saves. Closing the app ends the conversation.
@@ -28,12 +28,15 @@ A player tells Assistant the sorting district is built but idle and research has
 
 Start with one short, player-approved local note that can carry a discussion across a restart. It might preserve a goal, a decision and its rationale, a dated observation and an unresolved question. Full transcripts, automatic summaries, capture storage and incident tracking can wait.
 
+Keep the note’s source (live or archive), game ID, session ID, game date and tick when available. Compare those details with the opened capture before using the note in chat. [Changes](../reporter/changes.py) only tracks live readings in memory. Its baseline cannot identify a returning save after restart or validate a ZIP.
+
 ### Acceptance checks
 
 1. Discuss two routes. Keep the chosen first test and why, identify the save and capture date, and leave a suspected blockage unconfirmed. Let the player inspect, correct or discard the note. An Assistant suggestion alone never records a decision.
-2. Unload the model, quit and reopen. Before loading a model, recover the note. With the matching island open, continue the question without retyping the plan. Show which context informed the answer. Use the latest displayed capture for current claims. A remembered reading remains dated even if its original capture is unavailable.
-3. Switch islands mid-chat, open an unrelated ZIP and try a backwards reload. Keep incompatible turns, evidence and notes out of new answers. Use the [Changes checks](../reporter/changes.py) as warning signals. They do not prove save identity across restarts. When uncertain, keep context separate until the player chooses what applies.
-4. Mark the district commissioned. The next answer should revisit the original test against fresh evidence and stop treating the old idle status as current. Without a comparable baseline, say what still needs measuring.
+2. Unload the model, quit and reopen. Before loading a model, recover the note. Reopen the same island at a later tick in a new session. Offer the matching game’s note for confirmation because a new session alone cannot establish continuity. Once confirmed, continue without retyping the plan. Show which context informed the answer. Use the latest displayed capture for current claims. A remembered reading remains dated even if its original capture is unavailable.
+3. After restarting, load an earlier save of the same island. If the date or tick went backwards, flag the mismatch. Leave later decisions out of the discussion unless the player explicitly carries a plan over. Never import later observations as current facts.
+4. Open an unrelated ZIP or switch islands mid-chat. Exclude the other island’s notes, turns and evidence. If identifiers are missing or the timeline is ambiguous, require player confirmation before attaching any context.
+5. Mark the district commissioned. The next answer should revisit the original test against fresh evidence and stop treating the old idle status as current. Without a comparable baseline, say what still needs measuring.
 
 ## Continue Milestone 4 — work through a decision together
 
@@ -71,11 +74,15 @@ Repeat with an intentional mining pause, then an expired or corrected note. Advi
 - **Compare against expectations.** Retain original captures locally. Reopen a pre-commissioning baseline and a later reading. Show elapsed game time, gaps, partial periods and calculation sources. Test repeated paused ticks, reloads and unrelated saves. Reject false gains and avoid crediting the sorter for changes while it was idle. Compare actual flows with the target and ask what still needs local verification.
 - **Follow recurring problems.** Group symptoms around a threatened service. Revisit a player-confirmed delivery problem, intervention and measured recovery. A vanished warning or disappearing demand cannot establish recovery. On recurrence, surface the previous explanation and check it afresh. Include unresolved incidents alongside project decisions when resuming.
 
-**Design boundary.** [Current guidance](design.md#decisions-for-future-features) ties Assistant queries to one capture. A dated project note supplies context only. Before adding conversational before-and-after analysis, agree how to expose a validated comparison with both sources identified while keeping each answer pinned. Keep ordinary lookups scoped to one capture.
+**Comparison scope.** The pinned brief already carries validated live Changes when available. Keep [ordinary lookups](design.md#decisions-for-future-features) tied to one capture and treat notes as context. The open decision is how to extend validated comparisons beyond the latest two distinct live ticks to retained or player-selected captures while identifying both sources and keeping the result pinned.
 
 ## After Milestone 5 — add spatial evidence
 
 Once persistent project history is usable, explore deliberate sharing of two game views with the player’s explanation. Reopen them with the correct island, dates and project. Flag obscured connections and conflicts with telemetry. Check capture cost and keep text investigations usable without images. Machine state, service reserves and actual local delivery still require appropriate observations or verified additional read-only telemetry.
+
+## Unscheduled — spoken briefings
+
+Try a local briefing in the Assistant’s usual voice and style. Verify that the briefing hotkey works while the game has focus without sending input to the game, mute stops speech immediately, the text remains available and a paused game never triggers an unsolicited repeat.
 
 ## How to evaluate each increment
 
