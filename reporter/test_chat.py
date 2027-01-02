@@ -9,7 +9,9 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QToolTip
     from PySide6.QtTest import QTest
     from dashboard import QApplication, Dashboard
 except ModuleNotFoundError as exc:
@@ -131,7 +133,8 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(panel.history[-1]["content"], markdown + tail)
 
     def test_multiline_prose_and_visible_link(self):
-        source = "Iron 10\nCoal 20\n\n[Guide](https://example.com)"
+        address = "https://example.com/?a=1&b=2"
+        source = f"Iron 10\nCoal 20\n\n[Guide]({address})"
         self.requests.side_effect = lambda *a, **k: stream(json.dumps(source)[1:-1].encode())
         self.send("Materials")
         self.wait(lambda: len(self.panel.history) == 2)
@@ -141,7 +144,33 @@ class ChatTests(unittest.TestCase):
         link = doc.find("Guide").charFormat()
         self.assertEqual(link.foreground().color().name(), "#78dce8")
         self.assertTrue(link.fontUnderline())
-        self.assertEqual(link.toolTip(), "https://example.com")
+        view = self.panel.transcript
+        cursor = doc.find("Guide")
+        cursor.setPosition(cursor.selectionStart() + 2)
+        point = view.cursorRect(cursor).center()
+        viewport = view.viewport()
+        event = QHelpEvent(QEvent.ToolTip, point, viewport.mapToGlobal(point))
+        self.addCleanup(QToolTip.hideText)
+        self.app.sendEvent(viewport, event)
+        self.assertEqual(QToolTip.text(), address)
+        cursor = doc.find("Coal")
+        point = view.cursorRect(cursor).center()
+        with patch.object(QToolTip, "hideText") as hide:
+            self.app.sendEvent(viewport, QHelpEvent(QEvent.ToolTip, point, viewport.mapToGlobal(point)))
+            hide.assert_called_once()
+
+    def test_table_immediately_after_prose(self):
+        source = "Flows:\n|Area|State|\n|:---|---:|\n|Alder|Idle|"
+        self.requests.side_effect = lambda *a, **k: stream(json.dumps(source)[1:-1].encode())
+        self.send("Compare")
+        self.wait(lambda: len(self.panel.history) == 2)
+        doc = self.panel.transcript.document()
+        self.assertEqual(doc.find("Alder").currentTable().columns(), 2)
+        self.assertIn("Flows:", doc.toPlainText())
+        self.assertEqual(self.panel.history[-1]["content"], source)
+        fenced = "```text\n" + source + "\n```"
+        self.assertEqual(display_markdown(fenced), fenced)
+        self.assertEqual(display_markdown("Flows:\nA|B\n---|---\n1|2").splitlines()[1], "")
 
     def test_markdown_preserves_code_and_tables(self):
         for block in ("```text\nIron 10\nCoal 20\n```", "~~~\nA\nB\n~~~",

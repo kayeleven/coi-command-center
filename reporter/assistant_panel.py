@@ -1,17 +1,23 @@
 """Qt controls for the local assistant. Only the GUI thread touches widgets."""
-from html import escape
 from queue import Empty
 import re
 
-from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QFont, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextEdit, QToolTip, QVBoxLayout, QWidget,
 )
 
 from chat import LocalModel
+
+
+def table_header(line, separator):
+    if "|" not in line or "|" not in separator:
+        return False
+    cells = separator.strip().strip("|").split("|")
+    return all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells)
 
 
 def display_markdown(source):
@@ -27,6 +33,10 @@ def display_markdown(source):
         opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if opening:
             fence = opening.group(1)
+        elif (i > 0 and lines[i - 1].strip() and i + 1 < len(lines)
+              and not line.startswith(("    ", "\t")) and table_header(line, lines[i + 1])):
+            # Qt requires a blank line between a paragraph and a table.
+            lines[i] = "\n" + line
         elif (stripped and i + 1 < len(lines) and lines[i + 1].strip()
               and not line.startswith(("    ", "\t")) and not line.endswith(("  ", "\\"))
               and not (stripped.startswith("|") or "|" in line and "|" in lines[i + 1])):
@@ -45,17 +55,16 @@ def style_links(document, start):
             fragment = it.fragment()
             href = fragment.charFormat().anchorHref()
             if href and fragment.position() >= start:
-                links.append((fragment.position(), fragment.length(), href))
+                links.append((fragment.position(), fragment.length()))
             it += 1
         block = block.next()
     cursor = QTextCursor(document)
-    for position, length, href in links:
+    for position, length in links:
         cursor.setPosition(position)
         cursor.setPosition(position + length, QTextCursor.KeepAnchor)
         style = QTextCharFormat()
         style.setForeground(QColor("#78dce8"))
         style.setFontUnderline(True)
-        style.setToolTip(escape(href))
         cursor.mergeCharFormat(style)
 
 
@@ -74,6 +83,19 @@ class Composer(QPlainTextEdit):
 
 
 class Transcript(QTextEdit):
+    def viewportEvent(self, event):
+        if event.type() == QEvent.ToolTip:
+            href = self.anchorAt(event.pos())
+            if href:
+                # Keep query separators literal and prevent rich-text detection.
+                address = href.replace("<", "%3C").replace(">", "%3E")
+                QToolTip.showText(event.globalPos(), address, self.viewport())
+            else:
+                QToolTip.hideText()
+                event.ignore()
+            return True
+        return super().viewportEvent(event)
+
     def loadResource(self, resource_type, url):
         # Model output must never fetch files or network resources.
         return QByteArray()
