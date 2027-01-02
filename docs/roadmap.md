@@ -1,12 +1,12 @@
 # COI Command Center roadmap
 
-Command Center should help a player return to an island, understand which services are at risk, investigate failures and judge whether a change helped. The dashboard and offline reports should answer those questions from recorded history, player observations and shared calculations. The optional local Assistant helps the player explore that same evidence.
+Read the [product vision](vision.md) for the intended experience. This roadmap tracks how far a player can carry one engineering question through conversation, inspection, a design decision and a return to the island. The local Assistant is central to that collaboration. Players can also investigate evidence and use shared calculations with inference off.
 
 ## Start here
 
-Milestone 4D is in progress. The latest milestone covered here is [PR #34](https://github.com/kayeleven/coi-command-center/pull/34), merged as `a5712db`. **The recommended next task is to let Assistant explain which contributors produced or consumed a product.** This is proposed work. Check current issues and recent commits before choosing a scope.
+Milestone 4D is in progress. [PR #34](https://github.com/kayeleven/coi-command-center/pull/34) (`a5712db`) is the latest application change covered here. **Next recommendation — let the player resume one engineering discussion on the right save.** Everything below the shipped section is proposed. Check recent commits and open issues before choosing the next increment.
 
-Read the [user guide](../README.md) for the current controls, [design principles](design.md) for interpreting evidence and [working agreements](../AGENTS.md) for the development workflow. This roadmap stands on its own in a fresh checkout.
+See the [user guide](../README.md) for controls, [design principles](design.md) for evidence rules and [working agreements](../AGENTS.md) for development and review.
 
 ## What has shipped
 
@@ -20,11 +20,38 @@ Read the [user guide](../README.md) for the current controls, [design principles
 
 **Send** and Enter use the latest displayed capture. Each answer keeps that capture through refreshes. A direct inventory question can bypass model selection. Other questions can use `inspect_products` twice for up to three products total. Switching saves keeps conversation history, so use **New chat** to isolate saves. Closing the app ends the conversation.
 
-## Next in 4D — production and consumption attribution
+The **Production** and **Consumption** views in **Island** already show contributors for the last complete and current partial months. **Changes** compares the two most recent distinct live ticks in memory and resets on session or timeline changes. Live monitoring avoids duplicate notices while paused. Island Reports 2.2 still provides ZIP export and report history. None of these restores a dashboard conversation after restart.
 
-A player asks whether diesel can support an expansion. Assistant can already describe recent draw. **Island → Consumption** can also show what used the diesel. Bringing that evidence into chat would let the player ask whether a particular use accounts for the draw and what to inspect next.
+## Next in 4D — “Where did we leave off?”
 
-### Proposed acceptance checks
+A player tells Assistant the sorting district is built but idle and research has expanded. They debate which route to test first. Tomorrow they want to ask “Does that still make sense?” Current chat survives a model unload, but the player must reconstruct the decision after quitting and manually separate saves. Another contributor lookup would help explain a flow, yet the player can already inspect it in Island. Losing the question behind that lookup affects every investigation.
+
+Start with one short, player-approved local note that can carry a discussion across a restart. It might preserve a goal, a decision and its rationale, a dated observation and an unresolved question. Full transcripts, automatic summaries, capture storage and incident tracking can wait.
+
+### Acceptance checks
+
+1. Discuss two routes. Keep the chosen first test and why, identify the save and capture date, and leave a suspected blockage unconfirmed. Let the player inspect, correct or discard the note. An Assistant suggestion alone never records a decision.
+2. Unload the model, quit and reopen. Before loading a model, recover the note. With the matching island open, continue the question without retyping the plan. Show which context informed the answer. Use the latest displayed capture for current claims. A remembered reading remains dated even if its original capture is unavailable.
+3. Switch islands mid-chat, open an unrelated ZIP and try a backwards reload. Keep incompatible turns, evidence and notes out of new answers. Use the [Changes checks](../reporter/changes.py) as warning signals. They do not prove save identity across restarts. When uncertain, keep context separate until the player chooses what applies.
+4. Mark the district commissioned. The next answer should revisit the original test against fresh evidence and stop treating the old idle status as current. Without a comparable baseline, say what still needs measuring.
+
+## Continue Milestone 4 — work through a decision together
+
+### Design before building
+
+Start with an idea, even without a capture. “Should I keep primary sorting local or send everything through a central district?” Compare alternatives against a player priority such as keeping ore moving when one output backs up. Ask which outlets share a route, revise the tradeoff when the player changes a constraint, and agree on a small commissioning test and a sign of success. Carry that choice into the next session.
+
+When the answer depends on sorter behavior, identify the mechanic to verify or propose an in-game test. Use version-matched knowledge where available. [Offline recipe reference #19](https://github.com/kayeleven/coi-command-center/issues/19) could help compare recipes. A historical recipe establishes past activity only. Exact machine counts need verified rates and configuration.
+
+### Test the plan against supply
+
+“Can I expand research and still rebuild my parts reserve?” Start from a selected product in Island or a question in chat. Move between the answer and its dated figures without copying a report. Compare no supply, recent flows and a proposed rate with the same deterministic calculation available without inference.
+
+For 36 made, 59 used and zero dumped per completed game month, 23 extra units per month balances demand. Rebuilding 60 units over six months requires 33 extra per month at unchanged demand. Change the proposed demand and check that the result updates while the measured baseline stays intact. Check for a temporary construction spike before adopting recent use as the forecast.
+
+### Investigate competing uses when they affect the choice
+
+“Could I fuel the new haul route? What used the diesel?” Bring attribution into the conversation here. Success means the player can identify the main recorded draw, inspect it and decide which assumption to revise or measure before expanding. A correct tool call alone leaves that question open.
 
 1. Ask “What consumed diesel last month?” on a synthetic capture. Compare the reported total, contributor names, quantities and shares in **View evidence** with **Island → Consumption**. Repeat for production.
 2. Show the last completed month separately from the unfinished month. Preserve a measured zero and identify missing attribution in an older archive as unknown.
@@ -33,44 +60,25 @@ A player asks whether diesel can support an expansion. Assistant can already des
 5. Refresh during a lookup, then unload and reload the model. The completed turn must retain its original evidence. A follow-up uses the latest displayed capture. Opening evidence makes no game request.
 6. A contributor type does not establish a machine count, current operation or local delivery. For an expansion forecast, ask for material gaps such as expected additional fuel demand and planned production.
 
-### Further investigations
+### Follow a change from warning to inspection
 
-| Proposed capability | Example and evidence required |
-| --- | --- |
-| Production chains and competing uses | Trace iron from ore through smelting to downstream demand. Bound traversal, handle cycles and distinguish observed recipes from possible recipes. Revisit [offline recipe reference #19](https://github.com/kayeleven/coi-command-center/issues/19) when alternatives are needed. |
-| Trends and changes | Compare dated readings around commissioning. Reuse validated timeline checks. Flag reloads, gaps and partial periods. A change after construction alone cannot establish causation. |
-| Services | Investigate zero maintenance reserve with inputs in stock. Separate the player’s observation from measured use and identify which local buffers or operating conditions to check. |
-| Island-wide assessment | Prioritize a few service risks, show supporting evidence and identify what could change the assessment. A product with short coverage is a candidate constraint until expansion demand is known. |
+Before unpausing, ask what is deteriorating relative to the current project. Prioritize a few service risks and explain what could change the assessment. Follow one into Maintenance or Island and back. With parts in stock and recorded maintenance use at zero, leave reserve unknown until observed. If the player reports an empty reserve, distinguish that report from measured use and suggest a local buffer check. Trace upstream only as needed, bounding traversal and handling recipe cycles.
 
-## Later in Milestone 4 — player context and evaluation
+Repeat with an intentional mining pause, then an expired or corrected note. Advice should change while measured draw stays visible. After a harvest, check the earlier stock low and avoid assuming foods are interchangeable. Full slag storage and stopped iron output warrant an outlet inspection without proving a blockage.
 
-**Dated observations.** Extend the maintenance reserve example to intentional pauses, delivery problems and commissioning status. For the current session, let the player associate a note with a save, capture and affected product or service. Check that an intentional mining pause changes the suggested inspection while the measured draw remains visible. Repeat with the note absent, expired or contradicted by a newer observation.
+## Milestone 5 — did the intervention help?
 
-**Diagnostic evaluation.** Replay synthetic cases through the dashboard with the model offline, then ask Assistant about the same evidence. Check the figures, periods, uncertainty and next inspection. Include these cases as the relevant capabilities land.
+- **Compare against expectations.** Retain original captures locally. Reopen a pre-commissioning baseline and a later reading. Show elapsed game time, gaps, partial periods and calculation sources. Test repeated paused ticks, reloads and unrelated saves. Reject false gains and avoid crediting the sorter for changes while it was idle. Compare actual flows with the target and ask what still needs local verification.
+- **Follow recurring problems.** Group symptoms around a threatened service. Revisit a player-confirmed delivery problem, intervention and measured recovery. A vanished warning or disappearing demand cannot establish recovery. On recurrence, surface the previous explanation and check it afresh. Include unresolved incidents alongside project decisions when resuming.
 
-- With parts in stock and maintenance use at zero, leave the reserve unknown until the player supplies a reading. Disappearing demand alone cannot establish recovery.
-- After a harvest, show the previous stock low and keep foods separate unless substitution is supported.
-- Compare a construction spike with the last completed month before projecting a shortage.
-- When slag storage fills and iron output stops, suggest checking the outlet while leaving the cause open.
+**Design boundary.** [Current guidance](design.md#decisions-for-future-features) ties Assistant queries to one capture. A dated project note supplies context only. Before adding conversational before-and-after analysis, agree how to expose a validated comparison with both sources identified while keeping each answer pinned. Keep ordinary lookups scoped to one capture.
 
-**Model management.** Compare configurations on the same investigations. Measure time to a visible answer, usable context, cache reuse, GPU memory and impact on a running simulation. Check tool selection and recall across unloads. [Cache investigation #25](https://github.com/kayeleven/coi-command-center/issues/25) tracks longer conversations.
+## After Milestone 5 — add spatial evidence
 
-## Milestone 5 — persistent island history and project memory
+Once persistent project history is usable, explore deliberate sharing of two game views with the player’s explanation. Reopen them with the correct island, dates and project. Flag obscured connections and conflicts with telemetry. Check capture cost and keep text investigations usable without images. Machine state, service reserves and actual local delivery still require appropriate observations or verified additional read-only telemetry.
 
-**Capture history.** Retain original captures locally and let the player select two readings after a restart. Show elapsed game time, gaps and the source of each calculation. Repeated paused reads should preserve one comparison point. Test a reload and an unrelated save to ensure neither creates a false production gain or carries observations into the wrong timeline.
+## How to evaluate each increment
 
-**Incident history.** Group related symptoms around the threatened service. Follow a maintenance interruption from first warning through a player-confirmed cause, intervention and measured recovery. If the symptoms return, link the earlier incident and reassess the cause. A warning dropping off the list cannot establish recovery.
+Use public synthetic cases for repeatable checks. During real play, try one decision before unpausing, revisit it after a change and resume after a break. Record where the player had to restate context, copy figures or correct an unsupported claim, and whether the exchange changed the next inspection or design choice. Use that friction to reorder the next increment. Keep captures and personal history local.
 
-**Session resume.** Before unpausing, the player should be able to see the last project decision, open incidents, what changed and what to check next, even with the model offline. Reopen a project after changing its plan and verify that the original decision, dated observations and current status remain distinguishable.
-
-## After Milestone 5
-
-**Visual collaboration depends on persistent memory.** Once the player can reopen a project with its dated evidence, explore deliberate game-window captures. Attach two views and the player’s explanation to the relevant save and project. After a restart, compare the layout before and after commissioning. Flag obscured connections and conflicts with telemetry. Test capture cost and keep the investigation usable without images.
-
-**Engineering and planning.** Let the player pin a baseline and compare no supply, recent flows and proposed rates. Show assumptions separately from measurements. For a product making 36 and using 59 units per completed game month with no dumping, verify that 23 extra units per month stabilizes stock. Calculate the additional surplus needed to rebuild a chosen reserve by a target date. Require verified rates and configuration before estimating machine counts.
-
-**Longer-term options.** Investigate whether additional read-only telemetry can establish service reserves, machine state or local delivery. Consider optional spoken briefings, mute and hotkeys. Keep notifications quiet while paused and preserve player control over decisions.
-
-## A rehearsal across phases
-
-A player builds a sorting district, leaves it idle and starts a second research facility. In Milestone 4, record that context and ask which supplies are under pressure. Check that the assessment avoids crediting the idle district for an improvement. In Milestone 5, reopen the project, mark commissioning and compare a fresh capture with the saved baseline. Later, use dated images to inspect the intended route and compare actual flows with the planned rates. Identify what still needs checking in game.
+Check the same evidence with inference off. Keep game access read-only and local model use under player control. During longer conversations measure time to a visible reply, usable context, memory use and impact on the running game. Check cancellation, unload and recall. [Cache investigation #25](https://github.com/kayeleven/coi-command-center/issues/25) can help explain delays across turns.
