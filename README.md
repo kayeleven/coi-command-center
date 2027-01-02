@@ -108,11 +108,7 @@ Investigate a maintenance outage from a saved capture, even with the game and mo
 
 ## Build order
 
-1. Preserve ZIP import and read-only live collection. Give every calculated value a capture, period and source. Test missing values, dumping, partial months, paused ticks and save reloads.
-2. Build a PySide6 second-monitor view with live and archive modes, capture age, ranked incidents, changes, product history and dated player observations. Reuse the same calculations for reports and drill-downs.
-3. Start or connect to a local model. Pin each investigation to one capture. Expose only bounded read tools for overview, products, history, attribution and dependencies. Show evidence beside answers. Keep the dashboard usable when inference stops.
-4. Replay the maintenance case and other diagnostic scenarios. Reject invented service readings or machine states. Measure latency, VRAM and gameplay impact before picking a model.
-5. Add project notes, session resume and before/after comparisons. Add optional local spoken summaries, personality, mute and briefing hotkeys. Suppress repeated alerts while paused.
+See the [project roadmap](docs/roadmap.md) for shipped milestones, the proposed next step of resuming an engineering discussion on the right save, evaluation during play and longer-term plans for history and visual collaboration.
 
 ## Regression tests
 

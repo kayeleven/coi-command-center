@@ -35,7 +35,7 @@ A reserve observation describes the capture date. At zero, check the maintenance
 - **Preserve the evidence.** Keep live collection read-only and retain ZIP replay, including older formats. Identify the capture, game date, tick and period behind each result. Keep player observations dated and separate from API readings.
 - **Calculate once.** Share calculations across exports, the dashboard and chat. Separate partial months from completed months, account for dumped material and check flows against observed inventory changes. Explain discrepancies instead of silently adjusting totals.
 - **Make warnings actionable.** Rank incidents by their impact on services. Group related symptoms and suggest a check that could distinguish competing explanations. A paused tick should never generate a fresh incident on its own.
-- **Keep the desktop usable offline.** The planned native dashboard should make live and archived data easy to distinguish. Preserve the existing reports and let players drill into an alert without starting a model.
+- **Keep the desktop usable offline.** Keep live and archived data easy to distinguish in the Windows dashboard. Preserve the existing reports and let players drill into an alert without starting a model.
 - **Bound the assistant's role.** Give local chat a small set of read-only queries tied to one capture. Use calculated results for arithmetic. Label hypotheses, cite observations and ask for missing information. A recipe seen in history proves only that it ran at some point.
 - **Keep plans separate from history.** A proposed factory expansion is a scenario until a later capture shows what happened. Compare before and after within the same save and flag reloads or discontinuities.
 
