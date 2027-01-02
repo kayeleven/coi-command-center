@@ -226,7 +226,7 @@ class Assistant(QWidget):
 
     def ask(self):
         brief = self.evidence.pinned
-        self.status.setText("Checking whether product details are needed…" if brief else "Thinking…")
+        self.status.setText("Checking island evidence…" if brief else "Thinking…")
         self.model.send(self.evidence.messages(self.history, self.pending), brief, self.pending)
 
     def speaker(self, name, color):
@@ -294,12 +294,16 @@ class Assistant(QWidget):
             elif event == "ready":
                 self.status.setToolTip(value)
                 self.ask()
-            elif event == "skipped":
+            elif event in ("skipped", "lookup"):
+                self.preview.stop()
+                self.partial.clear()
+                self.format_answer("")
+                if event == "lookup":
+                    self.evidence.pending_lookup = value
+                    self.status.setText("Product lookup in View evidence • Thinking…")
+                    continue
                 self.error.setText(value)
                 self.error.show()
-            elif event == "lookup":
-                self.evidence.pending_lookup = value
-                self.status.setText("Product lookup in View evidence • Thinking…")
             elif event == "text":
                 self.status.setText("Responding…")
                 self.partial.append(value)

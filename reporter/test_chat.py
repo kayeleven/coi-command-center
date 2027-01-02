@@ -36,9 +36,15 @@ def stream(answer=b"Idle", finish=b"stop"):
                       b'data: {"usage":{"prompt_tokens":123}}\ndata: [DONE]\n')
 
 
-def selection(names):
-    choice = {"finish_reason": "stop", "message": {"content": json.dumps({"products": names})}}
-    return io.BytesIO(json.dumps({"choices": [choice]}).encode())
+def selection(names, function="inspect_products", call_id="test-call"):
+    arguments = json.dumps({"products": names})
+    parts = [{"index": 0, "type": "function", "id": call_id,
+              "function": {"name": function, "arguments": arguments[:4]}},
+             {"index": 0, "function": {"arguments": arguments[4:]}}]
+    events = [{"choices": [{"delta": {"tool_calls": [part]}}]} for part in parts]
+    events.append({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})
+    return io.BytesIO(b"".join(b"data: " + json.dumps(event).encode() + b"\n" for event in events)
+                      + b"data: [DONE]\n")
 
 
 class ChatTests(unittest.TestCase):
@@ -54,8 +60,7 @@ class ChatTests(unittest.TestCase):
     def setUp(self):
         self.config = self.mocked("chat.configuration", return_value=("server", Path("model.gguf"), None, None))
         self.server = self.mocked("chat.server", side_effect=synthetic_server)
-        self.requests = self.mocked("chat.request", side_effect=lambda port, path, payload, **kw:
-                                    stream() if payload["stream"] else selection([]))
+        self.requests = self.mocked("chat.request", side_effect=lambda *args, **kw: stream())
         self.window = Dashboard()
         self.addCleanup(self.window.close)
         self.window.show()
@@ -80,7 +85,7 @@ class ChatTests(unittest.TestCase):
         first["game"]["gameId"] = "private-save"
         del first["history_monthly"]["products"]["Product_Coal"]["dumped"]
         w.display_capture(first, filename="private-file.zip")
-        self.requests.side_effect = [selection(["IRON", "Coal", "missing"]), stream(),
+        self.requests.side_effect = [selection(["Iron", "Coal"]), stream(),
                                      selection(["Iron"]), stream()]
         panel.send.click()
         newer = island_snapshot()
@@ -93,7 +98,6 @@ class ChatTests(unittest.TestCase):
         self.assertIn("produced: 65 / 130 / 130", evidence)
         self.assertIn("Coal total: 0", evidence)
         self.assertIn("dumped: unknown / unknown / unknown", evidence)
-        self.assertIn("missing: unknown (no exact match)", evidence)
         self.assertNotIn("999", evidence)
         self.assertNotIn("777", evidence)
         self.assertNotIn("private-", str(self.requests.call_args_list))
@@ -111,7 +115,7 @@ class ChatTests(unittest.TestCase):
         panel.prompt.setPlainText("And iron now?")
         QTest.keyClick(panel.prompt, Qt.Key_Return)
         self.wait(lambda: len(panel.history) == 4)
-        self.assertEqual(self.requests.call_args.args[2]["messages"][1], prompt)
+        self.assertIn(evidence, self.requests.call_args.args[2]["messages"][1]["content"])
         self.assertIn("Iron total: 777", panel.evidence.lookups[2])
         self.assertIn("B2", panel.evidence.lookups[2])
         self.assertIn(panel.evidence.latest.text, self.requests.call_args_list[2].args[2]["messages"][-1]["content"])
@@ -125,11 +129,90 @@ class ChatTests(unittest.TestCase):
         self.window.display_capture(island_snapshot(), captured_at=1)
         self.send("Explain your role")
         self.wait(lambda: len(self.panel.history) == 4)
-        self.assertEqual(self.requests.call_count, 3)
+        self.assertEqual(self.requests.call_count, 2)
+        self.assertNotIn("tools", self.requests.call_args_list[0].args[2])
+        self.assertIn("tools", self.requests.call_args.args[2])
         self.assertFalse(self.panel.evidence.lookups)
         sent = self.requests.call_args.args[2]["messages"][-1]["content"]
         self.assertIn(self.panel.evidence.latest.text, sent)
         self.assertNotIn("[Product evidence", sent)
+
+    def test_native_expansion_tool_rounds_are_bounded_and_inspectable(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["Diesel"]), selection(["Coal", "Copper"], call_id="second"),
+                                     stream(b"Check demand")]
+        self.send("planning a major expansion will my deisel support and what product is most likely to limit me?")
+        self.wait(lambda: len(self.panel.history) == 2)
+        first, followup, final = [call.args[2] for call in self.requests.call_args_list]
+        self.assertEqual(first["tools"], followup["tools"])
+        self.assertEqual(followup["messages"][:-2], first["messages"])
+        result = followup["messages"][-1]
+        self.assertEqual(result["role"], "tool")
+        self.assertEqual(result["tool_call_id"], "test-call")
+        self.assertIn("Diesel total: 205", result["content"])
+        self.assertEqual(first["tool_choice"], "required")
+        self.assertEqual(followup["tool_choice"], "auto")
+        self.assertEqual(final["tool_choice"], "none")
+        self.assertEqual(final["messages"][:-2], followup["messages"])
+        evidence = self.panel.evidence.lookups[0]
+        for product in ("Diesel", "Coal", "Copper"):
+            self.assertIn(product + " total:", evidence)
+        self.assertEqual(evidence, result["content"] + "\n\n" + final["messages"][-1]["content"])
+        self.assertEqual(self.panel.history[-1]["content"], "Check demand")
+
+    def test_stop_during_product_call_does_not_launch_followup(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        entered, release, finished = Event(), Event(), Event()
+        self.addCleanup(release.set)
+
+        @contextmanager
+        def blocked(*args, **kwargs):
+            entered.set()
+            release.wait(5)
+            yield selection(["Diesel"])
+            finished.set()
+
+        self.requests.side_effect = blocked
+        self.send("Check diesel")
+        self.wait(entered.is_set)
+        self.panel.release.click()
+        release.set()
+        self.wait(lambda: finished.is_set() and self.panel.model is None)
+        self.assertEqual(self.requests.call_count, 1)
+        self.assertFalse(self.panel.history)
+        self.assertFalse(self.panel.evidence.lookups)
+        self.assertIsNone(self.panel.evidence.pending_lookup)
+
+    def test_rejected_second_call_keeps_only_first_validated_result(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["Iron", "Diesel"]),
+                                     selection(["Copper", "Water"], call_id="over-limit"), stream()]
+        self.send("Check recent flows")
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.assertTrue(self.panel.error.isVisible())
+        evidence = self.panel.evidence.lookups[0]
+        self.assertIn("Diesel total: 205", evidence)
+        self.assertNotIn("Water total:", evidence)
+        retry = self.requests.call_args.args[2]
+        self.assertNotIn("tools", retry)
+        self.assertIn(evidence, retry["messages"][-1]["content"])
+
+    def test_misdirected_planning_call_preserves_named_product(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["Coal"]), stream()]
+        self.send("Can deisel support a major expansion?")
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.assertIn("Tool call failed", self.panel.error.text())
+        self.assertIn("Diesel total: 205", self.panel.evidence.lookups[0])
+        self.assertNotIn("Coal total:", self.panel.evidence.lookups[0])
+        self.assertNotIn("tools", self.requests.call_args.args[2])
+
+    def test_planning_matches_distinguish_ore_and_ambiguous_spelling(self):
+        from investigation import planning_products
+        names = ["Copper", "Copper ore", "Diesel"]
+        self.assertEqual(planning_products("Expand copper ore and deisel", names), ["Copper ore", "Diesel"])
+        self.assertEqual(planning_products("Plan abcde", ["bacde", "abdce"]), [])
+        self.assertEqual(planning_products("Hello", names), [])
 
     def test_investigation_keeps_coverage_with_exact_product_and_basis(self):
         first = island_snapshot()
@@ -184,25 +267,26 @@ class ChatTests(unittest.TestCase):
         self.assertIsNone(inventory_name("How much copper do I have?", ["Copper ore"]))
         self.assertIsNone(inventory_name("How do I make concrete slabs?", ["Concrete slab"]))
 
-    def test_selector_gets_only_turn_catalog_and_answer_gets_only_lookup(self):
+    def test_tool_schema_uses_turn_catalog(self):
         first = island_snapshot()
         first["products"]["products"][-2]["name"] = "Concrete slab"
         self.window.display_capture(first, captured_at=1)
-        self.requests.side_effect = [selection(["Concrete slab"]), stream(), selection([]), stream()]
+        self.requests.side_effect = [selection(["Concrete slab"]), stream(), stream()]
         self.send("Check concrete")
         self.window.display_capture(island_snapshot(), filename="different.zip")
         self.wait(lambda: len(self.panel.history) == 2)
         selector, answer = [call.args[2] for call in self.requests.call_args_list]
-        schema = selector["response_format"]["schema"]["properties"]["products"]
+        schema = selector["tools"][0]["function"]["parameters"]["properties"]["products"]
         self.assertEqual(schema["maxItems"], 3)
         self.assertIn("Concrete slab", schema["items"]["enum"])
         self.assertNotIn("Sand", schema["items"]["enum"])
-        self.assertIn("Concrete slab", selector["messages"][-1]["content"])
+        self.assertEqual(answer["messages"][:-2], selector["messages"])
+        self.assertEqual(answer["messages"][-1]["role"], "tool")
         self.assertNotIn("Current product catalog", str(answer))
         self.assertIn("Concrete slab total: 291", self.panel.evidence.lookups[0])
         self.send("And now?")
         self.wait(lambda: len(self.panel.history) == 4)
-        schema = self.requests.call_args_list[2].args[2]["response_format"]["schema"]
+        schema = self.requests.call_args_list[2].args[2]["tools"][0]["function"]["parameters"]
         names = schema["properties"]["products"]["items"]["enum"]
         self.assertIn("Sand", names)
         self.assertNotIn("Concrete slab", names)
@@ -224,8 +308,8 @@ class ChatTests(unittest.TestCase):
     def test_failed_selection_answers_from_brief_and_incomplete_turn_is_excluded(self):
         panel = self.panel
         self.window.display_capture(island_snapshot(), captured_at=1)
-        self.requests.side_effect = [selection(["A", "B", "C", "D"]), stream(),
-                                     io.BytesIO(b'{'), stream(), selection(["Iron"]), stream(b"cut", b"length")]
+        self.requests.side_effect = [selection(["Copper", "Iron", "Coal", "Water"]), stream(),
+                                     selection(["Iron"], function="invalid"), stream(), selection(["Iron"]), stream(b"cut", b"length")]
         for index in (0, 2):
             self.send("Hello")
             self.wait(lambda: panel.pending is None)
