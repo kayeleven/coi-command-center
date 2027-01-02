@@ -196,6 +196,46 @@ class ChatTests(unittest.TestCase):
         self.assertIn(evidence, self.requests.call_args.args[2]["messages"][-1]["content"])
         self.assertIn("Tool call failed", self.panel.error.text())
 
+    def test_http_rejection_before_output_retries_once_with_tools_disabled(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [RuntimeError("HTTP 500: tool parse failed"), stream(b"Recovered")]
+        self.send("Hello")
+        self.wait(lambda: self.panel.pending is None)
+        first, retry = [call.args[2] for call in self.requests.call_args_list]
+        self.assertEqual(first["tool_choice"], "auto")
+        self.assertEqual(retry["tool_choice"], "none")
+        self.assertEqual(first["tools"], retry["tools"])
+        self.assertEqual(first["messages"], retry["messages"])
+        self.assertIn("Product lookup failed", self.panel.error.text())
+        self.assertNotIn("HTTP 500", self.panel.error.text())
+        self.assertEqual(self.panel.history[-1]["content"], "Recovered")
+        self.assertIsNotNone(self.panel.model)
+        self.assertFalse(self.panel.model.stop.is_set())
+
+    def test_stream_error_before_visible_text_preserves_validated_lookup(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        error = io.BytesIO(b'data: {"choices":[{"delta":{"content":"  "}}]}\n'
+                           b'data: {"error":{"message":"failed to parse tool"}}\n')
+        self.requests.side_effect = [selection(["Iron"]), error, stream(b"Recovered")]
+        self.send("Check iron")
+        self.wait(lambda: self.panel.pending is None)
+        self.assertEqual(self.requests.call_count, 3)
+        retry = self.requests.call_args.args[2]
+        self.assertEqual(retry["tool_choice"], "none")
+        self.assertIn("Iron total: 384", retry["messages"][-1]["content"])
+        self.assertIn(self.panel.evidence.lookups[0], retry["messages"][-1]["content"])
+        self.assertEqual(self.panel.history[-1]["content"], "Recovered")
+
+    def test_failed_fallback_stops_after_one_retry(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [RuntimeError("HTTP 500"), RuntimeError("retry failed")]
+        self.send("Hello")
+        self.wait(lambda: self.panel.pending is None)
+        self.assertEqual(self.requests.call_count, 2)
+        self.assertIn("retry failed", self.panel.error.text())
+        self.assertFalse(self.panel.history)
+        self.assertEqual(self.panel.prompt.toPlainText(), "Hello")
+
     def test_interrupted_ordinary_answer_is_not_retried_as_lookup_failure(self):
         self.window.display_capture(island_snapshot(), captured_at=1)
         self.requests.side_effect = [io.BytesIO(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n')]

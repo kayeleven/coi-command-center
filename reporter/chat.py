@@ -84,19 +84,20 @@ class LocalModel:
 
         def show_text(text):
             nonlocal visible
-            visible = True
+            visible = visible or bool(text.strip())
             self.events.put(("text", text))
 
         try:
             with request(self.port, "/v1/chat/completions", payload, key=self.key) as response:
                 result = read_stream(response, show_text, call.add if tool and choice != "none" else None)
-        except (InvalidSelection, ContextFull):
+        except ContextFull:
             raise
         except (RuntimeError, OSError, HTTPException, ValueError) as exc:
-            if call.started:
-                raise InvalidSelection from exc
             if visible:
                 raise RuntimeError("Answer interrupted. Resend your message to try again.") from exc
+            # A server can reject the tool request before emitting any call fragments.
+            if tool and choice != "none":
+                raise InvalidSelection from exc
             raise
         if call.started and not result.tool_call:
             raise InvalidSelection
