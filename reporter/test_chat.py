@@ -221,22 +221,28 @@ class ChatTests(unittest.TestCase):
         self.assertIn("No completed month", evidence)
         self.assertNotIn("384", evidence)
 
-    def test_bad_selection_and_incomplete_lookup_are_excluded(self):
+    def test_failed_selection_answers_from_brief_and_incomplete_turn_is_excluded(self):
         panel = self.panel
         self.window.display_capture(island_snapshot(), captured_at=1)
-        self.requests.side_effect = [selection(["A", "B", "C", "D"]),
-                                     selection(["Iron"]), stream(b"cut", b"length")]
-        panel.prompt.setPlainText("Check iron")
-        panel.send.click()
+        self.requests.side_effect = [selection(["A", "B", "C", "D"]), stream(),
+                                     io.BytesIO(b'{'), stream(), selection(["Iron"]), stream(b"cut", b"length")]
+        for index in (0, 2):
+            self.send("Hello")
+            self.wait(lambda: panel.pending is None)
+            self.assertIn("Product lookup failed", panel.error.text())
+            self.assertTrue(panel.error.isVisible())
+            selector, answer = [call.args[2]["messages"] for call in self.requests.call_args_list[-2:]]
+            self.assertEqual(selector[:-1], answer[:-1])
+            self.assertTrue(selector[-1]["content"].startswith(answer[-1]["content"]))
+            self.assertIn(panel.evidence.latest.text, answer[1]["content"])
+            self.assertNotIn("Current product catalog", str(answer))
+            self.assertEqual(len(panel.history), index + 2)
+        self.send("Check iron")
         self.wait(lambda: panel.pending is None)
-        self.assertIn("Invalid product selection", panel.error.text())
-        self.assertEqual(self.requests.call_count, 1)
-        panel.send.click()
-        self.wait(lambda: panel.pending is None)
-        self.assertEqual(self.requests.call_count, 3)
+        self.assertEqual(self.requests.call_count, 6)
         self.assertFalse(panel.evidence.lookups)
         self.assertIsNone(panel.evidence.pending_lookup)
-        self.assertFalse(panel.history)
+        self.assertEqual(len(panel.history), 4)
 
     def test_brief_inspection_and_reserve_edits(self):
         w, panel = self.window, self.panel

@@ -1,4 +1,5 @@
 """Local conversation with optional bounded dashboard evidence. No game access."""
+from http.client import HTTPException
 from queue import SimpleQueue
 from secrets import token_urlsafe
 from threading import Event, Thread
@@ -65,14 +66,19 @@ class LocalModel:
 
     def _stream(self, messages, investigation, question):
         try:
+            messages = [{"role": "system", "content": SYSTEM}, *messages]
             if investigation and not self.stop.is_set():
-                evidence = investigate(request, self.port, self.key, investigation, messages, question)
+                try:
+                    evidence = investigate(request, self.port, self.key, investigation, messages, question)
+                except (InvalidSelection, RuntimeError, OSError, HTTPException):
+                    evidence = None
+                    self.events.put(("skipped", "Product lookup failed. Answering from the brief and chat only."))
                 if self.stop.is_set():
                     return
                 if evidence:
                     self.events.put(("lookup", evidence))
                     messages = [*messages[:-1], attach_lookup(messages[-1], evidence)]
-            payload = dict(messages=[{"role": "system", "content": SYSTEM}, *messages],
+            payload = dict(messages=messages,
                            chat_template_kwargs={"enable_thinking": False},
                            stream=True, stream_options={"include_usage": True}, max_tokens=2048)
             if self.stop.is_set():
@@ -83,7 +89,7 @@ class LocalModel:
                 self.events.put(("retry", "Token limit reached. Try a narrower question."))
                 return
             self.events.put(("done", result.answer))
-        except (ContextFull, InvalidSelection) as exc:
+        except ContextFull as exc:
             self.events.put(("retry", str(exc)))
         except Exception as exc:
             self.events.put(("error", str(exc)))

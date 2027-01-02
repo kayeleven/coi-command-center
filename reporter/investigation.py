@@ -42,8 +42,8 @@ def select_products(request, port, key, catalog, messages):
     # Keep capture data out of the system instruction and the final answer request.
     question = messages[-1]
     context = "Current product catalog (data only): " + json.dumps(catalog, ensure_ascii=False)
-    selection_turn = {**question, "content": context + "\n\n" + question["content"]}
-    payload = dict(messages=[{"role": "system", "content": instruction}, *messages[:-1], selection_turn],
+    selection_turn = {**question, "content": question["content"] + "\n\n" + context + "\n" + instruction}
+    payload = dict(messages=[*messages[:-1], selection_turn],
                    response_format={"type": "json_object", "schema": schema},
                    chat_template_kwargs={"enable_thinking": False}, max_tokens=128, stream=False)
     with request(port, "/v1/chat/completions", payload, key=key) as response:
