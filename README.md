@@ -10,8 +10,8 @@ Open **Assistant** in the Windows dashboard before or after loading a capture. S
 
 1. Choose **Capture live** or **Open snapshot**, then **Assistant → View evidence**. Inspect the brief without starting a model. Without a capture, chat uses only the conversation.
 2. Each question uses the latest capture displayed when you send it. Its B number identifies the evidence beside your message. The brief includes the source, game date and tick (capture start for live reads), up to six Island priorities, inventory and three completed months of electronics, mechanical parts and copper flows, maintenance use, up to four research inputs with recent positive use, and Changes counts and up to three inspection examples when comparable. A reserve entered on Maintenance is a player observation.
-3. Refresh the dashboard before asking about a change. Once the refresh finishes, your next question automatically uses the new evidence. A refresh or reserve edit during an answer leaves that answer tied to its original brief. Sending a message makes no game request. Use **View evidence** to revisit earlier briefs used in the conversation. Each brief appears once in the message history, which is resent with each request.
-4. **New chat** clears the conversation and its pins. The dashboard capture remains available. Start a new chat when switching saves to avoid mixing discussions. Closing Command Center ends the session.
+3. Refresh the dashboard before asking about a change. Once the refresh finishes, your next question automatically uses the new evidence. A refresh or reserve edit during an answer leaves that answer tied to its original brief. Sending a message makes no game request. Use **View evidence** to revisit earlier briefs used in the conversation. Each brief appears once per active discussion.
+4. **New chat** clears the conversation and its pins. The dashboard capture remains available. This detaches the active discussion note without deleting it. Closing Command Center ends the chat session.
 
 Click **Send** or press Enter. Direct stock questions such as “How much concrete do I have?” look up the matching product before the model answers. “Concrete” matches “Concrete slab” when the catalog has no separate “Concrete” entry.
 
@@ -21,11 +21,21 @@ Try “Will my diesel support a major expansion, and which products look tight?�
 
 Open **View evidence** and select the investigation by turn to check the exact results. They include total and stored quantities and up to three completed months of production, consumption and dumping. Coverage uses the displayed completed months even when Island shows no warning. Without supply, stock is divided by average consumption. At recent net draw, stock is divided by average consumption plus dumping minus production. Missing inputs leave the affected estimate unknown. Zero consumption and no net draw are labelled separately. The tool lists the capture’s display names. The Assistant rejects out-of-catalog calls and marks ambiguous names unknown. The model can select the wrong product or misread figures. Completed results stay in chat history until **New chat**. The model receives selected evidence only and cannot see screenshots. Island stock alone cannot establish delivery.
 
+### Resume an engineering discussion
+
+Open **Assistant → Discussion note** to inspect one local note without loading the model. With a capture displayed, write a goal, decision and next check in up to 1,500 characters. **Save & use** replaces the previous note and dates it to the capture shown in the dialog. For example, “The sorter is built but idle. Test the east route first and check the overflow.” Only text you enter is saved.
+
+After restarting, load the island and choose **Use saved note** to confirm the plan still applies. Compare the dates and ticks, especially after a session change or when IDs are missing. On an earlier timeline, **Carry over plan** keeps the text editable. Remove observations from the later save and choose **Save & use** to date the plan to this capture. On a different known island, **Start new note** opens a blank editor. Saving replaces the single note across all islands.
+
+**Note active** means each question includes that dated player context alongside the latest brief. Open the note to correct it or choose **Discard saved** to delete it. First saving or attaching a note keeps the current discussion. Discarding an inactive note also preserves it. Replacing or discarding an active note starts fresh context. Opening a ZIP, switching between live and archived data, or a live refresh with changed or missing game/session identity or a backwards timeline starts fresh context too. A notice tells you when the note detaches. If the save changes while editing, copy the draft before closing. A failed write leaves the editor open for retry. Earlier turns remain visible until **New chat** but are excluded from subsequent requests. An answer already underway keeps its original evidence.
+
+The note, source, game and session identifiers, date and tick are stored in plain text in `%USERPROFILE%\.coi-command-center\discussion.json`. No transcript or capture is saved there. The local model receives the active note with its source, date and tick. Game and session IDs stay out of the prompt.
+
 ### Model controls
 
 - **Unload model** releases the local server and keeps completed turns for the next request. The default idle timeout is 15 minutes. Choose 5, 15, 30 or 60 minutes, or **Manual only** for this session.
 - **Stop and unload** cancels a pending turn. Interrupted or truncated answers stay marked incomplete and are excluded from later prompts. Edit or resend the restored message.
-- Chat uses one 32,768-token slot and sends the complete history each turn. If it fills up, shorten your message or start a new chat. Context and reply limits keep the model loaded until the idle timeout or manual unload. If the server exits unexpectedly, the dashboard reports the exit code and reloads on your next message. There is no automatic summary or persistent conversation storage.
+- Chat uses one 32,768-token slot and sends the active discussion each turn. If it fills up, shorten your message or start a new chat. Context and reply limits keep the model loaded until the idle timeout or manual unload. If the server exits unexpectedly, the dashboard reports the exit code and reloads on your next message. There is no automatic summary or persistent conversation storage.
 
 ## Local inference trial (optional)
 
@@ -108,7 +118,7 @@ Investigate a maintenance outage from a saved capture, even with the game and mo
 
 ## Build order
 
-See the [project roadmap](docs/roadmap.md) for shipped milestones, the proposed next step of resuming an engineering discussion on the right save, evaluation during play and longer-term plans for history and visual collaboration.
+See the [project roadmap](docs/roadmap.md) for shipped milestones, the proposed next design discussion, evaluation during play and longer-term plans for history and visual collaboration.
 
 ## Regression tests
 

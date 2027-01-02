@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from brief_panel import BriefPanel
 from chat import LocalModel
+from discussion import Capture, Discussion
 
 
 def table_header(line, separator):
@@ -107,6 +108,10 @@ class Assistant(QWidget):
         super().__init__()
         self.model = None
         self.history = []
+        self.capture = self.note = None
+        self.new_context = self.show_note = False
+        self.note_dialog = None
+        self.context_start = 0
         self.pending = None
         self.poll = QTimer(self)
         self.poll.setInterval(35)
@@ -146,9 +151,16 @@ class Assistant(QWidget):
         self.release = QPushButton("Unload model")
         self.release.clicked.connect(self.unload)
         controls.addWidget(self.release)
+        self.discuss = QPushButton("Discussion note")
+        self.discuss.clicked.connect(self.edit_note)
+        controls.addWidget(self.discuss)
         self.clear = QPushButton("New chat")
         self.clear.clicked.connect(self.reset)
         controls.addWidget(self.clear)
+        self.detached = QLabel("Note detached after a capture change. Review Discussion note before resuming.")
+        self.detached.setWordWrap(True)
+        self.detached.hide()
+        layout.addWidget(self.detached)
         self.evidence = BriefPanel()
         layout.addWidget(self.evidence)
         self.transcript = Transcript()
@@ -178,10 +190,43 @@ class Assistant(QWidget):
         self.prompt.submitted.connect(self.submit)
         self.controls()
 
+    def set_capture(self, game, live):
+        current = Capture.from_game(game, live)
+        if self.capture and not current.continues(self.capture):
+            if self.note_dialog:
+                self.note_dialog.invalidate()
+            if self.note:
+                self.detached.show()
+            self.change_context(None)
+        self.capture = current
+
+    def change_context(self, note, *, restart=True):
+        self.note = note
+        self.new_context |= restart
+        self.show_note = note is not None
+        self.discuss.setText("Note active" if note else "Discussion note")
+        self.discuss.setToolTip(note.context() if note else "Inspect or save a local discussion note")
+
+    def edit_note(self):
+        dialog = self.note_dialog = Discussion(self, self.capture)
+        try:
+            if not dialog.exec():
+                return
+            self.detached.hide()
+            if dialog.action == "discard":
+                if self.note:
+                    self.change_context(None)
+            elif dialog.saved != self.note:
+                self.change_context(dialog.saved, restart=self.note is not None)
+        finally:
+            self.note_dialog = None
+            dialog.deleteLater()
+
     def controls(self):
         busy = self.pending is not None
         closing = self.model is not None and self.model.stop.is_set()
         self.send.setEnabled(not busy and not closing and bool(self.prompt.toPlainText().strip()))
+        self.discuss.setEnabled(not busy)
         self.prompt.setReadOnly(busy)
         self.prompt.setAcceptDrops(False)
         self.prompt.viewport().setAcceptDrops(False)
@@ -190,7 +235,11 @@ class Assistant(QWidget):
         self.clear.setEnabled(not busy and not self.transcript.document().isEmpty())
 
     def reset(self):
+        self.detached.hide()
         self.history.clear()
+        self.change_context(None)
+        self.context_start = 0
+        self.new_context = False
         self.evidence.reset()
         self.transcript.clear()
         self.prompt.clear()
@@ -210,7 +259,21 @@ class Assistant(QWidget):
         self.error.hide()
         self.pending = self.prompt.toPlainText().strip()
         self.prompt.clear()
+        # Finish an in-flight turn on its original island. Keep older turns inspectable
+        # but never replay them across a context boundary.
+        if self.new_context:
+            self.context_start = len(self.history)
+            self.new_context = False
+            if self.history:
+                self.speaker("New context • earlier messages excluded", "#ffbb54")
+        if self.show_note:
+            self.show_note = False
+            self.speaker("Player note • " + self.note.capture.label, "#ffbb54")
+            self.append(self.note.text)
         self.evidence.begin()
+        self.turn_messages = self.evidence.messages(self.history, self.pending, self.context_start)
+        if self.note:
+            self.turn_messages[-1]["content"] = self.note.context() + self.turn_messages[-1]["content"]
         brief = self.evidence.pinned
         self.speaker(f"You  •  B{brief.number}" if brief else "You", "#ffbb54")
         self.append(self.pending)
@@ -227,7 +290,8 @@ class Assistant(QWidget):
     def ask(self):
         brief = self.evidence.pinned
         self.status.setText("Checking island evidence…" if brief else "Thinking…")
-        self.model.send(self.evidence.messages(self.history, self.pending), brief, self.pending)
+        self.model.send(self.turn_messages, brief, self.pending)
+        self.turn_messages = None
 
     def speaker(self, name, color):
         cursor = QTextCursor(self.transcript.document())
@@ -319,7 +383,7 @@ class Assistant(QWidget):
                     self.preview.stop()
                     self.partial.clear()
                     self.format_answer(value)
-                    self.evidence.finish(len(self.history))
+                    self.evidence.finish(len(self.history), self.context_start)
                     self.history.extend([{"role": "user", "content": self.pending},
                                          {"role": "assistant", "content": value}])
                     self.pending = None

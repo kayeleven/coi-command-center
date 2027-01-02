@@ -430,6 +430,7 @@ class Dashboard(QWidget):
             self.refresh()
         summary = summarize(self.report, live, game.get("isPaused"), inventory, self.island.monthly,
                             self.island.alerts.messages, self.changes.brief_lines)
+        self.assistant.set_capture(game, live)
         self.assistant.evidence.capture(summary, keep)
         self.reading.textChanged.connect(self.update_observation)
         self.edit_guard.stop()
