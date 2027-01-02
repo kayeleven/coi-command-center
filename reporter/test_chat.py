@@ -72,10 +72,12 @@ class ChatTests(unittest.TestCase):
         evidence = panel.evidence
         w.display_capture(snapshot(), filename="private-filename.zip")
         w.reading.setText("0")
+        self.wait(lambda: evidence.latest.summary.reserve == 0)
         brief = evidence.latest
         self.assertIn("player observation): 0%", brief.text)
         self.assertNotIn("private-filename", brief.text)
         self.assertIn("Archive", brief.label)
+        self.assertNotIn("capture started", brief.label)
         self.assertIn(w.island.alerts.messages[0], brief.text)
         self.assertTrue(evidence.inspect.isVisible())
         self.assertIsNone(panel.model)
@@ -87,14 +89,37 @@ class ChatTests(unittest.TestCase):
         self.config.assert_not_called()
         self.send("State?")
         self.wait(lambda: len(panel.history) == 2)
-        w.reading.setText("75")
+        w.reading.selectAll()
+        QTest.keyClicks(w.reading, "75")
+        self.wait(lambda: evidence.latest.summary.reserve == 75)
+        self.assertEqual(evidence.latest.number, brief.number + 1)
         self.assertEqual(evidence.pinned, brief)
         self.assertIn("75%", evidence.latest.text)
         self.assertNotIn("75%", brief.text)
         self.assertTrue(evidence.adopt.isVisible())
+        w.reading.setText("0")
+        self.wait(lambda: evidence.latest is brief)
+        self.assertFalse(evidence.adopt.isVisible())
+        w.display_capture(snapshot(), filename="other.zip")
+        w.reading.setText("0")
+        self.wait(lambda: evidence.latest.summary == brief.summary)
+        self.assertIsNot(evidence.latest, brief)
+        self.assertTrue(evidence.adopt.isVisible())
         panel.clear.click()
         self.assertIsNone(evidence.pinned)
         self.assertEqual(evidence.attachments, {})
+
+    def test_send_commits_pending_reserve_and_new_capture_cancels_edits(self):
+        w, evidence = self.window, self.panel.evidence
+        w.display_capture(snapshot(), filename="first.zip")
+        w.reading.setText("75")
+        self.send("State?")
+        self.assertEqual(evidence.pinned.summary.reserve, 75)
+        w.reading.setText("30")
+        w.display_capture(snapshot(), filename="second.zip")
+        self.wait(lambda: len(self.panel.history) == 2)
+        QTest.qWait(400)
+        self.assertIsNone(evidence.latest.summary.reserve)
 
     def test_refresh_during_load_and_explicit_adoption(self):
         w, panel = self.window, self.panel
@@ -105,6 +130,7 @@ class ChatTests(unittest.TestCase):
         w.display_capture(first, captured_at=1)
         brief = evidence.latest
         self.assertIn("Live (paused)", brief.label)
+        self.assertIn("capture started at tick", brief.label)
         self.assertNotIn("private-save", brief.text)
         w.display_capture(first, captured_at=2)
         self.assertIs(evidence.latest, brief)

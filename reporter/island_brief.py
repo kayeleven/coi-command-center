@@ -20,10 +20,21 @@ def sample(items, count):
 
 def comparison(before, rows, delta):
     date = game_dates(before.date)[0]
-    lines = [f"Changes since LIVE {date}, tick {before.tick:,} (same timeline)."]
-    lines += sample(delta.messages(), 3)
-    if delta.removed and not any("does not confirm service recovery" in line for line in lines):
-        lines.append("A finding leaving the list does not prove recovery.")
+    lines = [f"Changes since LIVE {date}, capture started at tick {before.tick:,} (same timeline)."]
+    if delta.unavailable:
+        lines.append(delta.unavailable)
+    else:
+        lines.append(f"{len(delta.new)} new, {len(delta.removed)} no longer listed, "
+                     f"{len(delta.continuing)} continuing. Selected examples follow."
+                     if delta.new or delta.removed or delta.continuing
+                     else "No inspection findings in either capture.")
+        groups = (("New", delta.new), ("No longer listed", delta.removed),
+                  ("Continuing", delta.continuing))
+        examples = [f"{label} | {items[i]}" for i in range(3)
+                    for label, items in groups if i < len(items)]
+        lines.extend(short(item) for item in examples[:3])
+        if delta.removed:
+            lines.append("A finding leaving the list does not prove recovery.")
     known = [row for row in rows if row[3] is not None and row[3] != 0]
     largest = sorted(known, key=lambda row: -abs(row[3]))[:5]
     if largest:
@@ -72,7 +83,8 @@ def summarize(report, live, paused, inventory, monthly, findings, changes):
         mode = "Live"
         if isinstance(paused, bool):
             mode += " (paused)" if paused else " (running)"
-    source = f"{mode} • {report.date} • tick {show(report.tick)}"
+    tick_label = "capture started at tick" if live else "tick"
+    source = f"{mode} • {report.date} • {tick_label} {show(report.tick)}"
     lines = ["Ranked Island checks (inspection priorities, not confirmed causes)"]
     lines.extend(sample(findings, 6))
     materials = (*report.inputs, report.copper)

@@ -1,7 +1,7 @@
 """Session-local selection and inspection of immutable dashboard evidence."""
 from dataclasses import replace
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
@@ -13,6 +13,10 @@ class BriefPanel(QWidget):
     def __init__(self):
         super().__init__()
         self.sequence = 0
+        self.pin_on_current_capture = False
+        self.edit_timer = QTimer(self)
+        self.edit_timer.setSingleShot(True)
+        self.edit_timer.timeout.connect(self.commit_observation)
         self.latest = self.pinned = None
         self.attachments = {}
         self.busy = False
@@ -32,15 +36,30 @@ class BriefPanel(QWidget):
         self.update_label()
 
     def capture(self, summary, same_tick=False):
-        if same_tick and self.latest and self.latest.summary == summary:
+        # A refresh already includes the current reading if the capture was retained.
+        self.edit_timer.stop()
+        if not same_tick:
+            self.pin_on_current_capture = False
+        elif self.latest and self.latest.summary == summary:
             return
-        self.sequence += 1
-        self.latest = Brief(self.sequence, summary)
+        if self.pin_on_current_capture and self.pinned.summary == summary:
+            self.latest = self.pinned
+        else:
+            self.sequence += 1
+            self.latest = Brief(self.sequence, summary)
         self.update_label()
 
     def observe(self, value):
         if self.latest:
-            self.capture(replace(self.latest.summary, reserve=value), same_tick=True)
+            self.pending_reserve = value
+            self.edit_timer.start(300)
+
+    def commit_observation(self):
+        self.capture(replace(self.latest.summary, reserve=self.pending_reserve), same_tick=True)
+
+    def flush_edits(self):
+        if self.edit_timer.isActive():
+            self.commit_observation()
 
     def update_label(self):
         newer = self.pinned is not None and self.latest != self.pinned
@@ -58,14 +77,18 @@ class BriefPanel(QWidget):
         self.label.setText(text)
 
     def pin(self):
+        self.flush_edits()
+        self.pin_on_current_capture = self.latest is not None
         self.pinned = self.latest
         self.update_label()
 
     def begin(self):
+        self.flush_edits()
         self.busy = True
         if not self.pinned:
-            self.pinned = self.latest
-        self.update_label()
+            self.pin()
+        else:
+            self.update_label()
 
     def finish(self, index=None):
         if index is not None and self.pinned and self.pinned not in self.attachments.values():
@@ -74,6 +97,7 @@ class BriefPanel(QWidget):
         self.update_label()
 
     def reset(self):
+        self.pin_on_current_capture = False
         self.attachments.clear()
         self.pinned = None
         self.update_label()
@@ -92,6 +116,7 @@ class BriefPanel(QWidget):
         return messages
 
     def show_evidence(self):
+        self.flush_edits()
         dialog = QDialog(self)
         dialog.setWindowTitle("Island evidence • session only")
         dialog.setObjectName("window")

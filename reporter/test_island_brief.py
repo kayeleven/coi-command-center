@@ -43,10 +43,23 @@ class BriefTests(unittest.TestCase):
     def test_changes_show_bounds_and_missing_evidence(self):
         before = SimpleNamespace(date="2-12-30", tick=9)
         rows = [("Iron", 12, 9, -3, None, 9, None), ("Copper", 1, 6, 5, 1, 6, 5)]
-        delta = SimpleNamespace(messages=lambda: ["New | Low iron"], removed=["old"])
+        delta = SimpleNamespace(new=["A", "B", "C"], removed=["old"], continuing=["D"] * 5,
+                                unavailable="")
         text = "\n".join(comparison(before, rows, delta))
-        self.assertIn("Dec 30, Year 2, tick 9", text)
+        self.assertIn("Dec 30, Year 2, capture started at tick 9", text)
+        self.assertIn("3 new, 1 no longer listed, 5 continuing", text)
+        self.assertIn("New | A", text)
+        self.assertIn("No longer listed | old", text)
+        self.assertIn("Continuing | D", text)
+        self.assertEqual(text.count(" | "), 3)
         self.assertIn("Copper: 1 to 6 (+5)", text)
         self.assertIn("Iron: 12 to 9 (-3)", text)
         self.assertIn("does not prove recovery", text)
         self.assertIn("unknown", text)
+
+    def test_unavailable_changes_have_no_counts(self):
+        before = SimpleNamespace(date="2-12-30", tick=9)
+        delta = SimpleNamespace(unavailable="Coverage changed.")
+        text = "\n".join(comparison(before, [], delta))
+        self.assertIn(delta.unavailable, text)
+        self.assertNotIn("0 new", text)
