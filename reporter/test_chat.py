@@ -5,11 +5,12 @@ import json
 from pathlib import Path
 from threading import Event
 import unittest
+import tempfile
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QEvent, Qt, QTimer
     from PySide6.QtGui import QHelpEvent
     from PySide6.QtWidgets import QToolTip, QDialog, QPlainTextEdit, QComboBox
     from PySide6.QtTest import QTest
@@ -61,6 +62,10 @@ class ChatTests(unittest.TestCase):
         self.config = self.mocked("chat.configuration", return_value=("server", Path("model.gguf"), None, None))
         self.server = self.mocked("chat.server", side_effect=synthetic_server)
         self.requests = self.mocked("chat.request", side_effect=lambda *args, **kw: stream())
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.note_path = Path(folder.name) / "discussion.json"
+        self.mocked("discussion.NOTE_PATH", self.note_path)
         self.window = Dashboard()
         self.addCleanup(self.window.close)
         self.window.show()
@@ -77,6 +82,123 @@ class ChatTests(unittest.TestCase):
     def send(self, text):
         self.panel.prompt.setPlainText(text)
         self.panel.send.click()
+
+    def note_dialog(self, action, text=None):
+        clicked = []
+
+        def interact():
+            dialog = self.app.activeModalWidget()
+            try:
+                if text is not None:
+                    dialog.editor.setPlainText(text)
+                button = {"save": dialog.save, "use": dialog.use,
+                          "discard": dialog.discard}[action]
+                button.click()
+                clicked.append(dialog.action)
+            finally:
+                dialog.close()
+
+        QTimer.singleShot(0, interact)
+        self.panel.edit_note()
+        self.assertEqual(clicked, [action])
+
+    def test_resume_confirm_correct_and_discard(self):
+        d = island_snapshot()
+        d["game"]["gameId"] = "private-island"
+        self.window.display_capture(d, captured_at=1)
+        self.note_dialog("save", "Sorter idle. Test east first.")
+        self.assertFalse(self.server.called)
+        self.window.close()
+        self.window = Dashboard()
+        self.addCleanup(self.window.close)
+        self.panel = self.window.assistant
+        from discussion import Discussion
+        preview = Discussion(self.panel, None)
+        self.assertIn("Sorter idle", preview.editor.toPlainText())
+        self.assertFalse(preview.use.isEnabled())
+        d["game"].update(sessionId="new", tick=20)
+        self.window.display_capture(d, captured_at=2)
+        self.assertIsNone(self.panel.note)
+        self.note_dialog("use")
+        self.assertFalse(self.server.called)
+        self.send("Still sensible?")
+        self.wait(lambda: len(self.panel.history) == 2)
+        sent = str(self.requests.call_args.args[2]["messages"])
+        self.assertIn("Sorter idle", sent)
+        self.assertIn("tick 10", sent)
+        self.assertIn("tick 20", sent)
+        self.assertNotIn("private-island", sent)
+        self.panel.release.click()
+        self.wait(lambda: self.panel.model is None)
+        self.note_dialog("save", "Sorter commissioned")
+        self.send("What changed?")
+        self.wait(lambda: len(self.panel.history) == 4)
+        sent = str(self.requests.call_args.args[2]["messages"])
+        self.assertNotIn("Sorter idle", sent)
+        self.assertIn("Sorter commissioned", sent)
+        self.note_dialog("discard")
+        self.assertFalse(self.note_path.exists())
+        self.send("Next?")
+        self.wait(lambda: len(self.panel.history) == 6)
+        sent = str(self.requests.call_args.args[2]["messages"])
+        self.assertNotIn("Sorter commissioned", sent)
+        self.assertIn("tick 20", sent)
+
+    def test_note_is_pinned_during_load_and_detached_on_session_change(self):
+        d = island_snapshot()
+        self.window.display_capture(d, captured_at=1)
+        self.note_dialog("save", "Check east overflow")
+        self.send("Original plan?")
+        d["game"].update(sessionId="restart", tick=11)
+        self.window.display_capture(d, captured_at=2)
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.assertIn("Check east overflow", str(self.requests.call_args))
+        self.assertIsNone(self.panel.note)
+        self.send("Assess again")
+        self.wait(lambda: len(self.panel.history) == 4)
+        self.assertNotIn("Check east overflow", str(self.requests.call_args))
+        self.assertNotIn("Original plan?", str(self.requests.call_args))
+        self.assertIn("tick 11", str(self.requests.call_args))
+
+    def test_unreadable_note_does_not_prevent_chat_or_replacement(self):
+        self.note_path.write_text("{")
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.note_dialog("save", "Inspect depot")
+        with patch("assistant_panel.store", side_effect=OSError):
+            self.note_dialog("discard")
+        self.assertIn("Could not update", self.panel.error.text())
+        self.assertTrue(self.note_path.exists())
+        self.assertEqual(self.panel.note.text, "Inspect depot")
+        self.panel.reset()
+        self.assertIsNone(self.panel.note)
+        self.assertTrue(self.note_path.exists())
+
+    def test_note_isolation_and_timeline(self):
+        from discussion import Discussion
+        d = island_snapshot()
+        self.window.display_capture(d, captured_at=1)
+        self.note_dialog("save", "Local ore only")
+        d["game"]["tick"] += 1
+        self.window.display_capture(d, captured_at=2)
+        self.assertIsNotNone(self.panel.note)
+        d["game"]["tick"] = 1
+        self.window.display_capture(d, captured_at=3)
+        self.assertIsNone(self.panel.note)
+        dialog = Discussion(self.panel, self.panel.capture)
+        self.assertFalse(dialog.use.isEnabled())
+        self.assertFalse(dialog.save.isEnabled())
+        dialog.start_new()
+        self.assertEqual(dialog.editor.toPlainText(), "")
+        d["game"].update(gameId="another", tick=40)
+        self.window.display_capture(d, filename="other.zip")
+        self.assertFalse(Discussion(self.panel, self.panel.capture).use.isEnabled())
+        self.send("Where next?")
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.assertNotIn("Local ore only", str(self.requests.call_args))
+        del d["game"]["gameId"]
+        self.window.display_capture(d, filename="legacy.zip")
+        self.assertIsNone(self.panel.note)
+        self.assertTrue(Discussion(self.panel, self.panel.capture).use.isEnabled())
 
     def test_investigation_uses_pin_and_replays_inspectable_results(self):
         w, panel = self.window, self.panel
@@ -115,7 +237,9 @@ class ChatTests(unittest.TestCase):
         panel.prompt.setPlainText("And iron now?")
         QTest.keyClick(panel.prompt, Qt.Key_Return)
         self.wait(lambda: len(panel.history) == 4)
-        self.assertIn(evidence, self.requests.call_args.args[2]["messages"][1]["content"])
+        self.assertNotIn(evidence, str(self.requests.call_args_list[2:]))
+        self.assertNotIn("Check iron and coal", str(self.requests.call_args_list[2:]))
+        self.assertEqual(evidence, panel.evidence.lookups[0])
         self.assertIn("Iron total: 777", panel.evidence.lookups[2])
         self.assertIn("B2", panel.evidence.lookups[2])
         self.assertIn(panel.evidence.latest.text, self.requests.call_args_list[2].args[2]["messages"][-1]["content"])

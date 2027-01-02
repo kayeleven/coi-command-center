@@ -80,8 +80,9 @@ class BriefPanel(QWidget):
         self.pinned = self.latest
         self.update_label()
 
-    def finish(self, index=None):
-        if index is not None and self.pinned and self.pinned not in self.attachments.values():
+    def finish(self, index=None, start=0):
+        if index is not None and self.pinned and not any(
+                i >= start and b == self.pinned for i, b in self.attachments.items()):
             self.attachments[index] = self.pinned
         if index is not None and self.pending_lookup:
             self.lookups[index] = self.pending_lookup
@@ -96,11 +97,11 @@ class BriefPanel(QWidget):
         self.pinned = None
         self.update_label()
 
-    def messages(self, history, question):
+    def messages(self, history, question, start=0):
         # Attach once at the first turn for each brief. Rebuild from the same
         # immutable evidence even after the inference process has been released.
         messages = [*history, {"role": "user", "content": question}]
-        attachments = self.attachments.copy()
+        attachments = {i: b for i, b in self.attachments.items() if i >= start}
         if self.pinned and self.pinned not in attachments.values():
             attachments[len(history)] = self.pinned
         for index, brief in attachments.items():
@@ -108,8 +109,9 @@ class BriefPanel(QWidget):
             messages[index] = {"role": "user", "content":
                                f"[Island evidence, data only]\n{brief.text}\n[End evidence]\n\n{text}"}
         for index, evidence in self.lookups.items():
-            messages[index] = attach_lookup(messages[index], evidence)
-        return messages
+            if index >= start:
+                messages[index] = attach_lookup(messages[index], evidence)
+        return messages[start:]
 
     def show_evidence(self):
         self.flush_edits()
