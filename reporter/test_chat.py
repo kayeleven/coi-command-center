@@ -149,6 +149,19 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.panel.note.text, "Original decision")
         self.assertTrue(self.panel.detached.isHidden())
 
+    def test_carry_plan_unchanged_saves_at_earlier_tick(self):
+        from discussion import read_note
+        d = island_snapshot()
+        self.window.display_capture(d, captured_at=1)
+        self.note_dialog("save", "Test the west route first.")
+        d["game"].update(tick=9, sessionId="reload")
+        self.window.display_capture(d, captured_at=2)
+        self.note_dialog("save", before=lambda dialog: dialog.prepare.click())
+        saved = read_note()
+        self.assertEqual(saved.text, "Test the west route first.")
+        self.assertEqual(saved.capture, self.panel.capture)
+        self.assertEqual(saved, self.panel.note)
+
     def test_carry_plan_requires_new_save_on_earlier_timeline(self):
         d = island_snapshot()
         self.window.display_capture(d, captured_at=1)

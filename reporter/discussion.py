@@ -155,6 +155,7 @@ class Discussion(QDialog):
         if not keep_text:
             self.editor.clear()
         self.editor.setFocus()
+        self.update_buttons()
 
     def update_buttons(self):
         text = self.editor.toPlainText().strip()
