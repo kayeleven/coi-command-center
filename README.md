@@ -25,9 +25,9 @@ Open **View evidence** and select the investigation by turn to check the exact r
 
 Open **Assistant → Discussion note** to inspect one local note without loading the model. With a capture displayed, write a goal, decision and next check in up to 1,500 characters. **Save & use** replaces the previous note and dates it to the capture shown in the dialog. For example, “The sorter is built but idle. Test the east route first and check the overflow.” Only text you enter is saved.
 
-After restarting, load the island and choose **Use saved note** to confirm the plan still applies. Compare the dates and ticks, especially after a session change or when IDs are missing. A different known island or earlier timeline blocks reuse. **Start new note** clears the editor so you can carry over relevant plans manually. Saving replaces the single note across all islands.
+After restarting, load the island and choose **Use saved note** to confirm the plan still applies. Compare the dates and ticks, especially after a session change or when IDs are missing. On an earlier timeline, **Carry over plan** keeps the text editable. Remove observations from the later save and choose **Save & use** to date the plan to this capture. On a different known island, **Start new note** opens a blank editor. Saving replaces the single note across all islands.
 
-**Note active** means each question includes that dated player context alongside the latest brief. Open the note to correct it or choose **Discard saved** to delete it. Using, replacing or discarding a note starts fresh context. So does opening a ZIP, switching between live and archived data, or a live refresh with changed or missing game/session identity or a backwards timeline. Earlier turns remain visible until **New chat** but are excluded from subsequent requests. An answer already underway keeps its original evidence.
+**Note active** means each question includes that dated player context alongside the latest brief. Open the note to correct it or choose **Discard saved** to delete it. First saving or attaching a note keeps the current discussion. Discarding an inactive note also preserves it. Replacing or discarding an active note starts fresh context. Opening a ZIP, switching between live and archived data, or a live refresh with changed or missing game/session identity or a backwards timeline starts fresh context too. A notice tells you when the note detaches. If the save changes while editing, copy the draft before closing. A failed write leaves the editor open for retry. Earlier turns remain visible until **New chat** but are excluded from subsequent requests. An answer already underway keeps its original evidence.
 
 The note, source, game and session identifiers, date and tick are stored in plain text in `%USERPROFILE%\.coi-command-center\discussion.json`. No transcript or capture is saved there. The local model receives the active note with its source, date and tick. Game and session IDs stay out of the prompt.
 
@@ -118,7 +118,7 @@ Investigate a maintenance outage from a saved capture, even with the game and mo
 
 ## Build order
 
-See the [project roadmap](docs/roadmap.md) for shipped milestones, the proposed next step of resuming an engineering discussion on the right save, evaluation during play and longer-term plans for history and visual collaboration.
+See the [project roadmap](docs/roadmap.md) for shipped milestones, the proposed next design discussion, evaluation during play and longer-term plans for history and visual collaboration.
 
 ## Regression tests
 

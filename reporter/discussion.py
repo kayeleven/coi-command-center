@@ -106,7 +106,7 @@ class Discussion(QDialog):
         if different:
             self.message("Different island. Start a new note to replace the saved one.")
         elif earlier:
-            self.message("Earlier timeline. Start a new note and carry over only plans that still apply.")
+            self.message("Earlier timeline. Carry over only plans that still apply. Remove later observations before saving.")
         elif old and current and not current.continues(old):
             self.message("Continuity unverified. Use only if this note applies to the displayed save.")
         self.editor = QPlainTextEdit()
@@ -115,32 +115,50 @@ class Discussion(QDialog):
         if self.saved:
             self.editor.setPlainText(self.saved.text)
         layout.addWidget(self.editor)
-        self.message("Limit 1,500 characters. Save & use replaces the local note with the current date. Using or discarding "
-                     "a note starts fresh context for the next message.")
+        self.message("Limit 1,500 characters. Save & use replaces the saved note at the displayed date. "
+                     "Replacing or discarding an active note starts fresh chat context.")
+        self.warning = QLabel()
+        self.warning.setWordWrap(True)
+        self.warning.setObjectName("error")
+        self.warning.hide()
+        layout.addWidget(self.warning)
+        self.invalid = False
+        self.blocked = bool(different or earlier)
+        if self.blocked:
+            self.editor.setReadOnly(True)
+            self.prepare = QPushButton("Start new note" if different else "Carry over plan")
+            self.prepare.setAutoDefault(False)
+            self.prepare.clicked.connect(lambda: self.start_new(keep_text=not different))
+            layout.addWidget(self.prepare)
         self.buttons = QHBoxLayout()
         layout.addLayout(self.buttons)
         self.save = self.button("Save && use", "save")
         self.use = self.button("Use saved note", "use")
-        self.blocked = bool(different or earlier)
-        if self.blocked:
-            self.editor.setReadOnly(True)
-            self.button("Start new note", None).clicked.connect(self.start_new)
         self.discard = self.button("Discard saved", "discard")
         self.discard.setEnabled(NOTE_PATH.exists())
         self.button("Cancel", "cancel")
         self.editor.textChanged.connect(self.update_buttons)
         self.update_buttons()
 
-    def start_new(self):
+    def invalidate(self):
+        self.invalid = True
+        self.discard.setEnabled(False)
+        self.warning.setText("Save changed. Copy your draft before closing, then reopen the note on the intended island.")
+        self.warning.show()
+        self.update_buttons()
+
+    def start_new(self, keep_text=False):
+        self.prepare.hide()
         self.saved = None
         self.blocked = False
         self.editor.setReadOnly(False)
-        self.editor.clear()
+        if not keep_text:
+            self.editor.clear()
         self.editor.setFocus()
 
     def update_buttons(self):
         text = self.editor.toPlainText().strip()
-        allowed = self.capture is not None and not self.blocked
+        allowed = self.capture is not None and not self.blocked and not self.invalid
         self.use.setEnabled(bool(allowed and self.saved and text == self.saved.text))
         self.save.setEnabled(allowed and 0 < len(text) <= 1500)
         self.save.setToolTip("Maximum 1,500 characters")
@@ -160,5 +178,21 @@ class Discussion(QDialog):
         return button
 
     def choose(self, action):
+        if action == "cancel":
+            self.reject()
+            return
+        if self.invalid:
+            return
+        try:
+            if action == "save":
+                note = Note(self.capture, self.editor.toPlainText().strip())
+                store(note)
+                self.saved = note
+            elif action == "discard":
+                store(None)
+        except OSError:
+            self.warning.setText("Could not update the local discussion note. Check folder permissions and retry.")
+            self.warning.show()
+            return
         self.action = action
         self.accept()

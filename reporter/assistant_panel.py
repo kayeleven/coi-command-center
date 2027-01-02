@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from brief_panel import BriefPanel
 from chat import LocalModel
-from discussion import Capture, Discussion, Note, store
+from discussion import Capture, Discussion
 
 
 def table_header(line, separator):
@@ -109,7 +109,8 @@ class Assistant(QWidget):
         self.model = None
         self.history = []
         self.capture = self.note = None
-        self.new_context = False
+        self.new_context = self.show_note = False
+        self.note_dialog = None
         self.context_start = 0
         self.pending = None
         self.poll = QTimer(self)
@@ -156,6 +157,10 @@ class Assistant(QWidget):
         self.clear = QPushButton("New chat")
         self.clear.clicked.connect(self.reset)
         controls.addWidget(self.clear)
+        self.detached = QLabel("Note detached after a capture change. Review Discussion note before resuming.")
+        self.detached.setWordWrap(True)
+        self.detached.hide()
+        layout.addWidget(self.detached)
         self.evidence = BriefPanel()
         layout.addWidget(self.evidence)
         self.transcript = Transcript()
@@ -188,37 +193,33 @@ class Assistant(QWidget):
     def set_capture(self, game, live):
         current = Capture.from_game(game, live)
         if self.capture and not current.continues(self.capture):
+            if self.note_dialog:
+                self.note_dialog.invalidate()
+            if self.note:
+                self.detached.show()
             self.change_context(None)
         self.capture = current
 
-    def change_context(self, note):
+    def change_context(self, note, *, restart=True):
         self.note = note
-        self.new_context = True
+        self.new_context |= restart
+        self.show_note = note is not None
         self.discuss.setText("Note active" if note else "Discussion note")
         self.discuss.setToolTip(note.context() if note else "Inspect or save a local discussion note")
 
     def edit_note(self):
-        dialog = Discussion(self, self.capture)
+        dialog = self.note_dialog = Discussion(self, self.capture)
         try:
-            if not dialog.exec() or dialog.action == "cancel":
+            if not dialog.exec():
                 return
+            self.detached.hide()
             if dialog.action == "discard":
-                store(None)
-                self.change_context(None)
-                return
-            if self.capture != dialog.capture and not self.capture.continues(dialog.capture):
-                self.error.setText("Island changed. Review the note again before using it.")
-                self.error.show()
-                return
-            note = dialog.saved
-            if dialog.action == "save":
-                note = Note(dialog.capture, dialog.editor.toPlainText().strip())
-                store(note)
-            self.change_context(note)
-        except OSError:
-            self.error.setText("Could not update the local discussion note. Check folder permissions.")
-            self.error.show()
+                if self.note:
+                    self.change_context(None)
+            elif dialog.saved != self.note:
+                self.change_context(dialog.saved, restart=self.note is not None)
         finally:
+            self.note_dialog = None
             dialog.deleteLater()
 
     def controls(self):
@@ -234,6 +235,7 @@ class Assistant(QWidget):
         self.clear.setEnabled(not busy and not self.transcript.document().isEmpty())
 
     def reset(self):
+        self.detached.hide()
         self.history.clear()
         self.change_context(None)
         self.context_start = 0
@@ -264,9 +266,10 @@ class Assistant(QWidget):
             self.new_context = False
             if self.history:
                 self.speaker("New context • earlier messages excluded", "#ffbb54")
-            if self.note:
-                self.speaker("Player note • " + self.note.capture.label, "#ffbb54")
-                self.append(self.note.text)
+        if self.show_note:
+            self.show_note = False
+            self.speaker("Player note • " + self.note.capture.label, "#ffbb54")
+            self.append(self.note.text)
         self.evidence.begin()
         self.turn_messages = self.evidence.messages(self.history, self.pending, self.context_start)
         if self.note:

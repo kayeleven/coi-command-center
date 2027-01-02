@@ -4,7 +4,7 @@ Read the [product vision](vision.md) for the intended experience. This roadmap t
 
 ## Start here
 
-Milestone 4D is in progress. [PR #34](https://github.com/kayeleven/coi-command-center/pull/34) (`a5712db`) is the latest application change covered here. **Next recommendation — let the player resume one engineering discussion on the right save.** Everything below the shipped section is proposed. Check recent commits and open issues before choosing the next increment.
+Milestone 4D is in progress. **Next recommendation — help the player compare two designs, revise the choice when a constraint changes and agree on a commissioning test.** The discussion note now carries the decision across sessions. The next step is to improve the reasoning behind it. Everything below the shipped section is proposed. Check recent commits and open issues before choosing the next increment.
 
 See the [user guide](../README.md) for controls, [design principles](design.md) for evidence rules and [working agreements](../AGENTS.md) for development and review.
 
@@ -16,35 +16,27 @@ See the [user guide](../README.md) for controls, [design principles](design.md) 
 | 4A | The standalone [inference trial](inference-trial.md) measures local startup, context use and streaming latency. |
 | 4B | Assistant streams local text chat. Unloading the model retains completed turns in the running app. |
 | 4C | Assistant attaches a dated island brief. When available, its validated Changes section compares the two latest distinct live ticks, showing the earlier date and tick, finding counts when comparable and up to five of the largest inventory changes. **View evidence** lets the player inspect it without inference. |
-| 4D so far | [Product investigation](https://github.com/kayeleven/coi-command-center/pull/32) and [native tool calls](https://github.com/kayeleven/coi-command-center/pull/34) expose total stock, stored quantities, up to three completed months of flows and calculated coverage. |
+| 4D so far | [Product investigation](https://github.com/kayeleven/coi-command-center/pull/32) and [native tool calls](https://github.com/kayeleven/coi-command-center/pull/34) expose total stock, stored quantities, up to three completed months of flows and calculated coverage. [Discussion notes](https://github.com/kayeleven/coi-command-center/pull/38) let the player keep one dated decision locally and explicitly resume it after restarting. |
 
-**Send** and Enter use the latest displayed capture. Each answer keeps that capture through refreshes. A direct inventory question can bypass model selection. Other questions can use `inspect_products` twice for up to three products total. Switching saves keeps conversation history, so use **New chat** to isolate saves. Closing the app ends the conversation.
+**Send** and Enter use the latest displayed capture. Each answer keeps that capture through refreshes. A direct inventory question can bypass model selection. Other questions can use `inspect_products` twice for up to three products total. Switching islands, opening a ZIP or detecting a session change or backwards timeline excludes earlier turns from future requests. They stay visible until **New chat** or exit. The [saved note](../README.md#resume-an-engineering-discussion) survives both. An earlier save requires explicitly carrying over the plan and saving it again. A different known island blocks reuse.
 
 The **Production** and **Consumption** views in **Island** already show contributors for the last complete and current partial months. **Changes** compares the two most recent distinct live ticks in memory and resets on session or timeline changes. Live monitoring avoids duplicate notices while paused. Island Reports 2.2 still provides ZIP export and report history. None of these restores a dashboard conversation after restart.
 
-## Next in 4D — “Where did we leave off?”
-
-A player tells Assistant the sorting district is built but idle and research has expanded. They debate which route to test first. Tomorrow they want to ask “Does that still make sense?” Current chat survives a model unload, but the player must reconstruct the decision after quitting and manually separate saves. Another contributor lookup would help explain a flow, yet the player can already inspect it in Island. Losing the question behind that lookup affects every investigation.
-
-Start with one short, player-approved local note that can carry a discussion across a restart. It might preserve a goal, a decision and its rationale, a dated observation and an unresolved question. Full transcripts, automatic summaries, capture storage and incident tracking can wait.
-
-Keep the note’s source (live or archive), game ID, session ID, game date and tick when available. Compare those details with the opened capture before using the note in chat. [Changes](../reporter/changes.py) only tracks live readings in memory. Its baseline cannot identify a returning save after restart or validate a ZIP.
-
-### Acceptance checks
-
-1. Discuss two routes. Keep the chosen first test and why, identify the save and capture date, and leave a suspected blockage unconfirmed. Let the player inspect, correct or discard the note. An Assistant suggestion alone never records a decision.
-2. Unload the model, quit and reopen. Before loading a model, recover the note. Reopen the same island at a later tick in a new session. Offer the matching game’s note for confirmation because a new session alone cannot establish continuity. Once confirmed, continue without retyping the plan. Show which context informed the answer. Use the latest displayed capture for current claims. A remembered reading remains dated even if its original capture is unavailable.
-3. After restarting, load an earlier save of the same island. If the date or tick went backwards, flag the mismatch. Leave later decisions out of the discussion unless the player explicitly carries a plan over. Never import later observations as current facts.
-4. Open an unrelated ZIP or switch islands mid-chat. Exclude the other island’s notes, turns and evidence. If identifiers are missing or the timeline is ambiguous, require player confirmation before attaching any context.
-5. Mark the district commissioned. The next answer should revisit the original test against fresh evidence and stop treating the old idle status as current. Without a comparable baseline, say what still needs measuring.
-
-## Continue Milestone 4 — work through a decision together
-
-### Design before building
+## Next in 4D — design before building
 
 Start with an idea, even without a capture. “Should I keep primary sorting local or send everything through a central district?” Compare alternatives against a player priority such as keeping ore moving when one output backs up. Ask which outlets share a route, revise the tradeoff when the player changes a constraint, and agree on a small commissioning test and a sign of success. Carry that choice into the next session.
 
 When the answer depends on sorter behavior, identify the mechanic to verify or propose an in-game test. Use version-matched knowledge where available. [Offline recipe reference #19](https://github.com/kayeleven/coi-command-center/issues/19) could help compare recipes. A historical recipe establishes past activity only. Exact machine counts need verified rates and configuration.
+
+### Try it during play
+
+1. Compare local and central sorting. Check that the Assistant explains a tradeoff tied to the player's goal, distinguishes assumptions from known mechanics and identifies a check that could change the decision.
+2. Say the proposed overflow route is unavailable. Ask about the other design. Verify that the discussion retains the earlier alternatives and revises the recommendation or explains why it still holds.
+3. Save the chosen test and its success criterion. Resume with a fresh capture, mark the district commissioned and check what the available evidence can establish. Without a comparable baseline, identify what to measure next.
+
+Try the existing conversation first and use a reproducible gap to choose the smallest change. Keep the saved-note checks for restart, corrected plans, earlier saves and unrelated archives as regression cases.
+
+## Continue Milestone 4 — work through a decision together
 
 ### Test the plan against supply
 

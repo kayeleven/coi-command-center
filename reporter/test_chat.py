@@ -83,7 +83,7 @@ class ChatTests(unittest.TestCase):
         self.panel.prompt.setPlainText(text)
         self.panel.send.click()
 
-    def note_dialog(self, action, text=None):
+    def note_dialog(self, action, text=None, before=None, failed=False):
         clicked = []
 
         def interact():
@@ -91,16 +91,82 @@ class ChatTests(unittest.TestCase):
             try:
                 if text is not None:
                     dialog.editor.setPlainText(text)
+                if before:
+                    before(dialog)
                 button = {"save": dialog.save, "use": dialog.use,
                           "discard": dialog.discard}[action]
                 button.click()
-                clicked.append(dialog.action)
+                clicked.append((dialog.action, dialog.isVisible(), dialog.editor.toPlainText(),
+                                dialog.warning.text()))
             finally:
                 dialog.close()
 
         QTimer.singleShot(0, interact)
         self.panel.edit_note()
-        self.assertEqual(clicked, [action])
+        self.assertEqual(len(clicked), 1)
+        result, visible, draft, warning = clicked[0]
+        self.assertEqual(result, None if failed else action)
+        self.assertEqual(visible, failed)
+        if failed:
+            if text is not None:
+                self.assertEqual(draft, text)
+            self.assertTrue(warning)
+        return warning
+
+    def test_first_save_and_inactive_discard_preserve_turns(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.send("Compare east and west routes")
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.note_dialog("save", "Try east first")
+        self.send("And the other one?")
+        self.wait(lambda: len(self.panel.history) == 4)
+        sent = str(self.requests.call_args.args[2]["messages"])
+        self.assertIn("Compare east and west routes", sent)
+        self.assertIn("Try east first", sent)
+        self.assertIn("Player note", self.panel.transcript.toPlainText())
+        self.panel.reset()
+        self.send("Check a new design")
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.note_dialog("discard")
+        self.send("Any concerns?")
+        self.wait(lambda: len(self.panel.history) == 4)
+        sent = str(self.requests.call_args.args[2]["messages"])
+        self.assertIn("Check a new design", sent)
+        self.assertNotIn("Try east first", sent)
+
+    def test_reload_preserves_open_draft_and_signals_detachment_before_chat(self):
+        d = island_snapshot()
+        self.window.display_capture(d, captured_at=1)
+        self.note_dialog("save", "Original decision")
+        d["game"]["sessionId"] = "reload"
+        warning = self.note_dialog("save", "Unfinished plan", failed=True,
+                                   before=lambda _: self.window.display_capture(d, captured_at=2))
+        self.assertIn("Save changed", warning)
+        self.assertFalse(self.panel.detached.isHidden())
+        self.assertIsNone(self.panel.note)
+        self.assertFalse(self.panel.history)
+        self.note_dialog("use")
+        self.assertEqual(self.panel.note.text, "Original decision")
+        self.assertTrue(self.panel.detached.isHidden())
+
+    def test_carry_plan_requires_new_save_on_earlier_timeline(self):
+        d = island_snapshot()
+        self.window.display_capture(d, captured_at=1)
+        self.note_dialog("save", "Try west. Depot full.")
+        d["game"].update(tick=9, sessionId="reload")
+        self.window.display_capture(d, captured_at=2)
+        states = []
+
+        def prepare(dialog):
+            states.append((dialog.use.isEnabled(), dialog.save.isEnabled()))
+            dialog.prepare.click()
+            states.append((dialog.editor.toPlainText(), dialog.editor.isReadOnly(), dialog.use.isEnabled()))
+            dialog.editor.setPlainText("Try west.")
+
+        self.note_dialog("save", before=prepare)
+        self.assertEqual(states, [(False, False), ("Try west. Depot full.", False, False)])
+        self.assertEqual(self.panel.note.capture.tick, 9)
+        self.assertEqual(self.panel.note.text, "Try west.")
 
     def test_resume_confirm_correct_and_discard(self):
         d = island_snapshot()
@@ -164,9 +230,9 @@ class ChatTests(unittest.TestCase):
         self.note_path.write_text("{")
         self.window.display_capture(island_snapshot(), captured_at=1)
         self.note_dialog("save", "Inspect depot")
-        with patch("assistant_panel.store", side_effect=OSError):
-            self.note_dialog("discard")
-        self.assertIn("Could not update", self.panel.error.text())
+        with patch("discussion.store", side_effect=OSError):
+            self.assertIn("Could not update", self.note_dialog("discard", failed=True))
+            self.note_dialog("save", "Keep my draft", failed=True)
         self.assertTrue(self.note_path.exists())
         self.assertEqual(self.panel.note.text, "Inspect depot")
         self.panel.reset()
