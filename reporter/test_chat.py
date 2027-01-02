@@ -132,18 +132,46 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("[Product evidence", sent)
 
     def test_investigation_keeps_coverage_with_exact_product_and_basis(self):
-        self.window.display_capture(island_snapshot(), captured_at=1)
-        self.requests.side_effect = [selection(["Iron", "Copper"]), stream()]
+        first = island_snapshot()
+        del first["history_monthly"]["products"]["Product_Coal"]["dumped"]
+        first["stats"]["products"]["Product_Water"]["quantity"] = 500000
+        self.window.display_capture(first, captured_at=1)
+        self.requests.side_effect = [selection(["Iron", "Copper", "Water"]), stream()]
         self.panel.prompt.setPlainText("Compare iron and copper")
         self.panel.send.click()
         self.wait(lambda: len(self.panel.history) == 2)
         evidence = self.panel.evidence.lookups[0]
         self.assertIn("Iron 6.6 months at recent net draw", evidence)
-        self.assertIn("Iron coverage without supply: unknown", evidence)
-        self.assertIn("Copper total 82, 1.1 months without supply", evidence)
-        self.assertIn("Copper coverage at recent net draw: unknown", evidence)
+        self.assertIn("Iron 2.3 months without supply", evidence)
+        self.assertIn("Copper 1.1 months without supply", evidence)
+        self.assertIn("Copper 2.0 months at recent net draw", evidence)
+        self.assertIn("Water 892.9 months without supply", evidence)
+        self.assertIn("Water 3,488.4 months at recent net draw", evidence)
         self.assertNotIn("Copper ore", evidence)
         self.assertNotIn("9.2 months", evidence)
+
+    def test_selector_gets_only_turn_catalog_and_answer_gets_only_lookup(self):
+        first = island_snapshot()
+        first["products"]["products"][-2]["name"] = "Concrete slab"
+        self.window.display_capture(first, captured_at=1)
+        self.requests.side_effect = [selection(["Concrete slab"]), stream(), selection([]), stream()]
+        self.send("Check concrete")
+        self.window.display_capture(island_snapshot(), filename="different.zip")
+        self.wait(lambda: len(self.panel.history) == 2)
+        selector, answer = [call.args[2] for call in self.requests.call_args_list]
+        schema = selector["response_format"]["schema"]["properties"]["products"]
+        self.assertEqual(schema["maxItems"], 3)
+        self.assertIn("Concrete slab", schema["items"]["enum"])
+        self.assertNotIn("Sand", schema["items"]["enum"])
+        self.assertIn("Concrete slab", selector["messages"][-1]["content"])
+        self.assertNotIn("Current product catalog", str(answer))
+        self.assertIn("Concrete slab total: 291", self.panel.evidence.lookups[0])
+        self.send("And now?")
+        self.wait(lambda: len(self.panel.history) == 4)
+        schema = self.requests.call_args_list[2].args[2]["response_format"]["schema"]
+        names = schema["properties"]["products"]["items"]["enum"]
+        self.assertIn("Sand", names)
+        self.assertNotIn("Concrete slab", names)
 
     def test_investigation_ambiguous_name_and_first_month(self):
         first = island_snapshot()
