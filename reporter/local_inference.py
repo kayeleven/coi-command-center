@@ -130,9 +130,11 @@ class StreamResult:
     cached: Optional[int]
     answer: str
     truncated: bool
+    tool_call: bool = False
 
 
-def read_stream(response, on_text=None):
+def read_stream(response, on_text=None, on_tools=None):
+    tool_call = False
     truncated = False
     timings = {}
     first = visible = usage = None
@@ -152,6 +154,10 @@ def read_stream(response, on_text=None):
         for choice in event.get("choices", []):
             truncated |= choice.get("finish_reason") == "length"
             delta = choice.get("delta", {})
+            if on_tools:
+                tool_call |= choice.get("finish_reason") == "tool_calls"
+                if delta.get("tool_calls"):
+                    on_tools(delta["tool_calls"])
             content = delta.get("content") or ""
             if first is None and (content or delta.get("reasoning_content") or delta.get("reasoning")):
                 first = time.perf_counter()
@@ -167,9 +173,9 @@ def read_stream(response, on_text=None):
     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
     if cached is None:
         cached = timings.get("cache_n")
-    if not truncated and (visible is None or used is None):
+    if not truncated and not tool_call and (visible is None or used is None):
         raise RuntimeError("Missing visible answer or prompt usage. Check reasoning budget and server build.")
-    return StreamResult(first, visible, used, cached, "".join(answer).strip(), truncated)
+    return StreamResult(first, visible, used, cached, "".join(answer).strip(), truncated, tool_call)
 
 
 def configuration(model_dir=None, executable=None, device=None):

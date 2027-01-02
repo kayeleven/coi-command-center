@@ -4,11 +4,20 @@ from queue import SimpleQueue
 from secrets import token_urlsafe
 from threading import Event, Thread
 
-from investigation import InvalidSelection, attach_lookup, investigate
+from investigation import (
+    InvalidSelection, ProductCall, attach_lookup, inventory_name, planning_products, product_lookup, product_tool,
+)
 from local_inference import ContextFull, configuration, read_stream, request, server
 
 SYSTEM = """You are a peer engineer discussing Captain of Industry with the player.
-You see this conversation and attached island briefs and product evidence, never the game, screenshots or tools.
+You see this conversation and attached island briefs and product evidence, never the game or screenshots.
+When inspect_products is available, use it before assessing supply for an expansion, shortages
+or a named product. Correct obvious typos. Inspect the named product first even when other
+risks appear in the brief. You may call twice for up to three products total. Use returned
+evidence to answer. State which expansion assumptions are missing, including added demand.
+Use the calculated net draw to describe the average. A negative average does not establish
+a deficit in every month. A short runway alone does not identify the limiting product for
+an unspecified expansion. For casual conversation answer directly.
 Use product evidence only for its labelled brief. Cite the selected products and flag missing matches.
 For investigated products, quote coverage only from that exact product lookup. Keep unknown
 estimates unknown. Never transfer a figure between different products such as Copper and Copper ore.
@@ -64,27 +73,122 @@ class LocalModel:
     def send(self, messages, investigation, question):
         Thread(target=self._stream, args=(messages, investigation, question), daemon=True).start()
 
+    def complete(self, messages, tool=None, choice="auto"):
+        payload = dict(messages=messages, chat_template_kwargs={"enable_thinking": False},
+                       stream=True, stream_options={"include_usage": True}, max_tokens=2048)
+        call = ProductCall()
+        if tool:
+            payload.update(tools=[tool], tool_choice=choice, parallel_tool_calls=False)
+
+        visible = False
+
+        def show_text(text):
+            nonlocal visible
+            visible = visible or bool(text.strip())
+            self.events.put(("text", text))
+
+        try:
+            with request(self.port, "/v1/chat/completions", payload, key=self.key) as response:
+                result = read_stream(response, show_text, call.add if tool and choice != "none" else None)
+        except ContextFull:
+            raise
+        except (RuntimeError, OSError, HTTPException, ValueError) as exc:
+            if visible:
+                raise RuntimeError("Answer interrupted. Resend your message to try again.") from exc
+            # A server can reject the tool request before emitting any call fragments.
+            if tool and choice != "none":
+                raise InvalidSelection from exc
+            raise
+        if call.started and not result.tool_call:
+            raise InvalidSelection
+        return result, call
+
+    def investigate(self, messages, brief, question, catalog, tool):
+        results = []
+        remaining = 3
+        context = messages
+        matched = planning_products(question, catalog)
+        required, omitted = matched[:remaining], matched[remaining:]
+        notice = ""
+        if omitted:
+            notice = "Three-product limit. Not checked: " + ", ".join(omitted)
+            self.events.put(("notice", notice))
+        if required:
+            hint = "Inspect these catalog matches first: " + ", ".join(required)
+            if notice:
+                hint += "\n" + notice
+            context = [*messages[:-1], {"role": "user", "content": messages[-1]["content"] + "\n\n" + hint}]
+
+        def record_lookup(names):
+            evidence = product_lookup(brief, names)
+            if notice and not results:
+                evidence += "\n" + notice
+            results.append(evidence)
+            self.events.put(("lookup", "\n\n".join(results)))
+            return evidence
+
+        for round_index in range(3):
+            if self.stop.is_set():
+                return
+            choice = "required" if required else "auto"
+            if round_index == 2 or not remaining:
+                choice = "none"
+            try:
+                result, call = self.complete(context, tool, choice)
+                if self.stop.is_set():
+                    return
+                if not result.tool_call:
+                    if required:
+                        raise InvalidSelection
+                    return result
+                names = call.resolve(catalog, remaining)
+                missing = [name for name in required if name not in names]
+                # Reserve room for named products before accepting optional ones.
+                if (set(names).intersection(omitted) or (required and missing == required)
+                        or len(missing) > remaining - len(names) or (round_index and missing)):
+                    raise InvalidSelection
+            except InvalidSelection:
+                if required:
+                    record_lookup(required)
+                    warning = "Tool call failed. Using the named products from the capture."
+                else:
+                    warning = "Product lookup failed. Using available evidence only."
+                self.events.put(("skipped", warning))
+                break
+            required = missing
+            remaining -= len(names)
+            evidence = record_lookup(names)
+            # The next-call hint is transient. Keep it out of completed evidence.
+            if required:
+                evidence += "\nStill to inspect: " + ", ".join(required)
+            context = [*context, *call.messages(evidence)]
+
+        # Keep the template prefix stable when disabling further tool calls.
+        if results:
+            messages = [*messages[:-1], attach_lookup(messages[-1], "\n\n".join(results))]
+        if not self.stop.is_set():
+            return self.complete(messages, tool, "none")[0]
+
     def _stream(self, messages, investigation, question):
         try:
             messages = [{"role": "system", "content": SYSTEM}, *messages]
-            if investigation and not self.stop.is_set():
-                try:
-                    evidence = investigate(request, self.port, self.key, investigation, messages, question)
-                except (InvalidSelection, RuntimeError, OSError, HTTPException):
-                    evidence = None
-                    self.events.put(("skipped", "Product lookup failed. Answering from the brief and chat only."))
-                if self.stop.is_set():
-                    return
-                if evidence:
-                    self.events.put(("lookup", evidence))
-                    messages = [*messages[:-1], attach_lookup(messages[-1], evidence)]
-            payload = dict(messages=messages,
-                           chat_template_kwargs={"enable_thinking": False},
-                           stream=True, stream_options={"include_usage": True}, max_tokens=2048)
             if self.stop.is_set():
                 return
-            with request(self.port, "/v1/chat/completions", payload, key=self.key) as response:
-                result = read_stream(response, lambda text: self.events.put(("text", text)))
+            if investigation and investigation.summary.products:
+                catalog = sorted({label for label, _ in investigation.summary.products if label}, key=str.casefold)
+                tool = product_tool(catalog)
+                direct = inventory_name(question, catalog)
+                if direct:
+                    evidence = product_lookup(investigation, [direct])
+                    self.events.put(("lookup", evidence))
+                    messages[-1] = attach_lookup(messages[-1], evidence)
+                    result, _ = self.complete(messages, tool, "none")
+                else:
+                    result = self.investigate(messages, investigation, question, catalog, tool)
+            else:
+                result, _ = self.complete(messages)
+            if self.stop.is_set() or result is None:
+                return
             if result.truncated:
                 self.events.put(("retry", "Token limit reached. Try a narrower question."))
                 return
