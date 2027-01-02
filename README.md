@@ -1,6 +1,16 @@
 # COI Command Center
 
-COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data, how the dashboard works and what the planned local assistant should do.
+COI Command Center is a Windows companion for Captain of Industry. See [Design decisions](docs/design.md) for how we interpret game data, how the dashboard works and the scope of the local assistant.
+
+## Local assistant (optional)
+
+Open **Assistant** in the Windows dashboard before or after loading a capture. Set up the [local model and server](docs/inference-trial.md) first. The first message loads the model. Press Enter to send or Shift+Enter for a new line. Replies render as Markdown while streaming. Formatting may change as a table or code block fills in. Chat requests direct answers with thinking disabled in the Gemma template. The standalone trial keeps its separate reasoning budget. User messages remain literal. Single line breaks in prose stay visible. Hover over a link to inspect its address. Links do not open automatically. The viewer disables raw HTML and external resource loading.
+
+**The assistant sees only this conversation.** It has no access to game telemetry, screenshots or tools yet. Switching saves leaves the same conversation open. Use **New chat** to clear it. Closing Command Center ends the session.
+
+- **Unload model** releases the local server and keeps completed turns for the next request. The default idle timeout is 15 minutes. Choose 5, 15, 30 or 60 minutes, or **Manual only** for this session.
+- **Stop and unload** cancels a pending turn. Interrupted or truncated answers stay marked incomplete and are excluded from later prompts. Edit or resend the restored message.
+- Chat uses one 32,768-token slot and sends the complete history each turn. If it fills up, shorten your message or start a new chat. Context and reply limits keep the model loaded until the idle timeout or manual unload. If the server exits unexpectedly, the dashboard reports the exit code and reloads on your next message. There is no automatic summary or persistent conversation storage.
 
 ## Local inference trial (optional)
 
@@ -75,7 +85,7 @@ If a read fails, the previous view stays available. Check that the API is runnin
 
 ![Live maintenance view with synthetic data](docs/live.png)
 
-For ZIP export and persistent report history, use [Island Reports 2.2](reporter/README.txt) via `reporter/Start.cmd`. The [command-line report](#offline-maintenance-check) shares the dashboard's maintenance analysis. Both older tools still work without Qt. Local chat is planned.
+For ZIP export and persistent report history, use [Island Reports 2.2](reporter/README.txt) via `reporter/Start.cmd`. The [command-line report](#offline-maintenance-check) shares the dashboard's maintenance analysis. Both older tools still work without Qt. Local chat is available in the Windows dashboard’s **Assistant** tab.
 
 ## First investigation
 

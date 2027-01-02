@@ -1050,6 +1050,25 @@ class DashboardTests(unittest.TestCase):
         w.copy.click()
         self.assertEqual(self.app.clipboard().text(), investigate(snapshot(), 0))
 
+    def test_drop_over_message_box(self):
+        w = self.window
+        w.tabs.setCurrentIndex(3)
+        self.app.processEvents()
+        prompt = w.assistant.prompt
+        prompt.setPlainText("Keep this draft")
+        self.assertFalse(prompt.acceptDrops())
+        self.assertFalse(prompt.viewport().acceptDrops())
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(self.path))])
+        pos = prompt.viewport().mapTo(w, prompt.viewport().rect().center())
+        for kind in (QDragEnterEvent, QDropEvent):
+            event = kind(pos, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            self.app.sendEvent(w, event)
+            self.assertTrue(event.isAccepted())
+        self.assertIsNotNone(w.report)
+        self.assertEqual(w.tabs.currentIndex(), 3)
+        self.assertEqual(prompt.toPlainText(), "Keep this draft")
+
     def test_drop_over_reserve(self):
         w = self.window
         w.load(self.path)

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel, QProgressBar, QPushButton, QScrollArea, QTabBar, QVBoxLayout, QWidget,
 )
 
+from assistant_panel import Assistant
 from coi import capture
 from changes import Changes
 from island import Island
@@ -183,11 +184,13 @@ class Dashboard(QWidget):
         self.error.hide()
         root.addWidget(self.error)
         self.tabs = QTabBar()
-        self.tabs.addTab("Maintenance")
+        self.tabs.addTab("Start")
         self.tabs.addTab("Island")
         self.tabs.addTab("Changes")
         self.tabs.setExpanding(False)
-        self.tabs.hide()
+        self.tabs.addTab("Assistant")
+        self.tabs.setTabVisible(1, False)
+        self.tabs.setTabVisible(2, False)
         navigation = QHBoxLayout()
         navigation.addWidget(self.tabs)
         navigation.addStretch()
@@ -210,6 +213,9 @@ class Dashboard(QWidget):
         self.changes.setStyleSheet(self.island.styleSheet())
         self.changes.hide()
         root.addWidget(self.changes)
+        self.assistant = Assistant()
+        self.assistant.hide()
+        root.addWidget(self.assistant)
         self.tabs.currentChanged.connect(self.switch_view)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -218,11 +224,14 @@ class Dashboard(QWidget):
 
     def switch_view(self, index):
         # Hide the outgoing page first so Qt never sizes the window for two pages.
-        pages = (self.scroll, self.island, self.changes)
+        pages = (self.scroll, self.island, self.changes, self.assistant)
         for page in pages:
             if page is not pages[index]:
                 page.hide()
         pages[index].show()
+        self.copy.setVisible(index != 3 and self.data is not None)
+        if index == 3:
+            return
         self.copy.setToolTip(("Copy the Maintenance investigation",
                               "Copy the capture label and Island inspection priorities",
                               "Copy the live comparison")[index])
@@ -301,6 +310,7 @@ class Dashboard(QWidget):
         self.request_live(automatic=True)
 
     def closeEvent(self, event):
+        self.assistant.shutdown()
         self.monitor.setCurrentIndex(0)
         self.clock.stop()
         self.edit_guard.stop()
@@ -422,9 +432,10 @@ class Dashboard(QWidget):
             self.reading.textChanged.connect(lambda: self.edit_guard.start())
         # Populate the notes before Qt measures the replacement page and its scroll range.
         self.set_page(page)
-        self.tabs.show()
+        self.tabs.setTabText(0, "Maintenance")
+        self.tabs.setTabVisible(1, True)
+        self.tabs.setTabVisible(2, True)
         self.switch_view(self.tabs.currentIndex())
-        self.copy.show()
         if restore_focus:
             self.reading.setFocus(Qt.OtherFocusReason)
             if keep:

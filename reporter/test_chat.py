@@ -1,0 +1,347 @@
+import io
+import os
+from contextlib import contextmanager
+import json
+from pathlib import Path
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QToolTip
+    from PySide6.QtTest import QTest
+    from dashboard import QApplication, Dashboard
+except ModuleNotFoundError as exc:
+    if exc.name != "PySide6":
+        raise
+    raise unittest.SkipTest("Install requirements.txt to exercise chat")
+
+from test_dashboard import snapshot
+from local_inference import Session, ContextFull
+from assistant_panel import display_markdown
+
+
+@contextmanager
+def synthetic_server(*args, **kwargs):
+    yield Session(1234, 0, 1, Mock(poll=lambda: None))
+
+
+def stream(answer=b"Idle", finish=b"stop"):
+    return io.BytesIO(b'data: {"choices":[{"delta":{"reasoning_content":"private"}}]}\n'
+                      b'data: {"choices":[{"delta":{"content":"' + answer +
+                      b'"},"finish_reason":"' + finish + b'"}]}\n'
+                      b'data: {"usage":{"prompt_tokens":123}}\ndata: [DONE]\n')
+
+
+class ChatTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def mocked(self, *args, **kwargs):
+        mock = patch(*args, **kwargs)
+        self.addCleanup(mock.stop)
+        return mock.start()
+
+    def setUp(self):
+        self.config = self.mocked("chat.configuration", return_value=("server", Path("model.gguf"), None, None))
+        self.server = self.mocked("chat.server", side_effect=synthetic_server)
+        self.requests = self.mocked("chat.request", side_effect=lambda *a, **k: stream())
+        self.window = Dashboard()
+        self.addCleanup(self.window.close)
+        self.window.show()
+        self.window.tabs.setCurrentIndex(3)
+        self.panel = self.window.assistant
+
+    def wait(self, condition):
+        for _ in range(300):
+            QTest.qWait(10)
+            if condition():
+                return
+        self.fail(self.panel.status.text() + " " + self.panel.error.text())
+
+    def send(self, text):
+        self.panel.prompt.setPlainText(text)
+        self.panel.send.click()
+
+    def test_composer_and_markdown_history(self):
+        panel = self.panel
+        prompt = panel.prompt
+        prompt.setFocus()
+        QTest.keyClick(prompt, Qt.Key_Return)
+        self.assertIsNone(panel.model)
+        QTest.keyClicks(prompt, "**Alder**")
+        QTest.keyClick(prompt, Qt.Key_Return, Qt.ShiftModifier)
+        QTest.keyClicks(prompt, "Idle")
+        self.assertEqual(prompt.toPlainText(), "**Alder**\nIdle")
+        self.assertIsNone(panel.model)
+        self.requests.side_effect = lambda *a, **k: stream(b"**Status**: idle")
+        QTest.keyClick(prompt, Qt.Key_Return)
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertEqual(panel.history[0]["content"], "**Alder**\nIdle")
+        self.assertEqual(panel.history[1]["content"], "**Status**: idle")
+        text = panel.transcript.toPlainText()
+        self.assertIn("**Alder**", text)
+        self.assertIn("Status: idle", text)
+        self.assertNotIn("**Status**", text)
+        self.assertGreater(panel.transcript.document().find("Status").charFormat().fontWeight(), 500)
+        QTest.keyClicks(prompt, "More")
+        QTest.keyClick(prompt, Qt.Key_Enter)
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(panel.transcript.toPlainText().count("Status: idle"), 2)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][2]["content"], "**Status**: idle")
+
+    def test_live_markdown_only_renders_content_and_keeps_completed_source(self):
+        panel = self.panel
+        finish = Event()
+        self.addCleanup(finish.set)
+        markdown = "# Audit\n\n**Coal**\n\n|Area|State|\n|---|---|\n|Alder|Idle|"
+        tail = "\n\n[Guide](https://example.com)\n\n## Findings\n\n- Stable"
+
+        def chunks():
+            for delta in ({"reasoning_content": "hidden"}, {"reasoning": "private"},
+                          {"content": markdown}):
+                yield b"data: " + json.dumps({"choices": [{"delta": delta}]}).encode() + b"\n"
+            finish.wait(5)
+            yield b"data: " + json.dumps({"choices": [{"delta": {"content": tail}}]}).encode() + b"\n"
+            yield b'data: {"usage":{"prompt_tokens":100}}\n'
+            yield b'data: [DONE]\n'
+
+        @contextmanager
+        def blocked(*args, **kwargs):
+            yield chunks()
+
+        self.requests.side_effect = blocked
+        self.send("Show **sample**")
+        doc = panel.transcript.document()
+        self.wait(lambda: not doc.find("Alder").isNull())
+        self.assertIsNotNone(doc.find("Alder").currentTable())
+        self.assertGreater(doc.find("Coal").charFormat().fontWeight(), 500)
+        self.assertNotIn("hidden", doc.toPlainText())
+        self.assertNotIn("private", doc.toPlainText())
+        self.assertEqual(panel.history, [])
+        self.assertFalse(self.requests.call_args.args[2]["chat_template_kwargs"]["enable_thinking"])
+        finish.set()
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertEqual(doc.toPlainText().count("Alder"), 1)
+        self.assertEqual(doc.toPlainText().count("Audit"), 1)
+        self.assertIn("Show **sample**", doc.toPlainText())
+        self.assertEqual(doc.find("Guide").charFormat().anchorHref(), "https://example.com")
+        self.assertEqual(panel.history[-1]["content"], markdown + tail)
+
+    def test_multiline_prose_and_visible_link(self):
+        address = "https://example.com/?a=1&b=2"
+        source = f"Iron 10\nCoal 20\n\n[Guide]({address})"
+        self.requests.side_effect = lambda *a, **k: stream(json.dumps(source)[1:-1].encode())
+        self.send("Materials")
+        self.wait(lambda: len(self.panel.history) == 2)
+        doc = self.panel.transcript.document()
+        self.assertIn("Iron 10\nCoal 20", doc.toPlainText())
+        self.assertEqual(self.panel.history[-1]["content"], source)
+        link = doc.find("Guide").charFormat()
+        self.assertEqual(link.foreground().color().name(), "#78dce8")
+        self.assertTrue(link.fontUnderline())
+        view = self.panel.transcript
+        cursor = doc.find("Guide")
+        cursor.setPosition(cursor.selectionStart() + 2)
+        point = view.cursorRect(cursor).center()
+        viewport = view.viewport()
+        event = QHelpEvent(QEvent.ToolTip, point, viewport.mapToGlobal(point))
+        self.addCleanup(QToolTip.hideText)
+        self.app.sendEvent(viewport, event)
+        self.assertEqual(QToolTip.text(), address)
+        cursor = doc.find("Coal")
+        point = view.cursorRect(cursor).center()
+        with patch.object(QToolTip, "hideText") as hide:
+            self.app.sendEvent(viewport, QHelpEvent(QEvent.ToolTip, point, viewport.mapToGlobal(point)))
+            hide.assert_called_once()
+
+    def test_table_immediately_after_prose(self):
+        source = "Flows:\n|Area|State|\n|:---|---:|\n|Alder|Idle|"
+        self.requests.side_effect = lambda *a, **k: stream(json.dumps(source)[1:-1].encode())
+        self.send("Compare")
+        self.wait(lambda: len(self.panel.history) == 2)
+        doc = self.panel.transcript.document()
+        self.assertEqual(doc.find("Alder").currentTable().columns(), 2)
+        self.assertIn("Flows:", doc.toPlainText())
+        self.assertEqual(self.panel.history[-1]["content"], source)
+        fenced = "```text\n" + source + "\n```"
+        self.assertEqual(display_markdown(fenced), fenced)
+        self.assertEqual(display_markdown("Flows:\nA|B\n---|---\n1|2").splitlines()[1], "")
+
+    def test_markdown_preserves_code_and_tables(self):
+        for block in ("```text\nIron 10\nCoal 20\n```", "~~~\nA\nB\n~~~",
+                      "    a\n    b", "|A|B|\n|---|---|\n|1|2|", "A|B\n---|---\n1|2"):
+            self.assertEqual(display_markdown(block), block)
+
+    def test_incomplete_marker_has_own_plain_block(self):
+        for reply in (b"# Heading", b"- First item"):
+            with self.subTest(reply=reply):
+                self.requests.side_effect = lambda *a, **k: stream(reply, b"length")
+                self.send("Continue")
+                self.wait(self.panel.error.isVisible)
+                marker = self.panel.transcript.document().find("Incomplete turn")
+                self.assertFalse(marker.isNull())
+                self.assertIsNone(marker.currentList())
+                self.assertEqual(marker.blockFormat().headingLevel(), 0)
+                self.assertLess(marker.charFormat().fontWeight(), 600)
+                self.panel.clear.click()
+
+    def test_markdown_table_and_no_html(self):
+        panel = self.panel
+        self.requests.side_effect = lambda *a, **k: stream(
+            b"<b>Literal</b>\\n\\n|Area|State|\\n|---|---|\\n|Alder|Idle|")
+        self.send("Compare")
+        self.wait(lambda: len(panel.history) == 2)
+        doc = panel.transcript.document()
+        self.assertIn("<b>Literal</b>", doc.toPlainText())
+        self.assertIsNotNone(doc.find("Alder").currentTable())
+
+    def test_unload_reload_idle_and_new_chat(self):
+        panel = self.panel
+        self.assertTrue(panel.isVisible())
+        self.assertIsNone(panel.model)
+        self.send("Not commissioned")
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertNotIn("private", panel.transcript.toPlainText())
+        self.assertIn("Idle", panel.transcript.toPlainText())
+        panel.interval.setCurrentIndex(4)
+        self.assertFalse(panel.idle.isActive())
+        panel.release.click()
+        self.wait(lambda: panel.model is None)
+        panel.interval.setCurrentIndex(0)
+        self.send("What changed?")
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.server.call_count, 2)
+        messages = self.requests.call_args.args[2]["messages"]
+        self.assertEqual(messages[1:], panel.history[:-1])
+        self.assertTrue(panel.idle.isActive())
+        panel.idle.start(10)
+        self.wait(lambda: panel.model is None)
+        self.assertEqual(len(panel.history), 4)
+        panel.clear.click()
+        self.assertEqual(panel.history, [])
+        self.assertFalse(panel.transcript.toPlainText())
+
+    def test_stream_while_switching_tabs_and_stopping(self):
+        gate = Event()
+        self.addCleanup(gate.set)
+
+        def chunks():
+            yield b'data: {"choices":[{"delta":{"content":"first"}}]}\n'
+            gate.wait(5)
+            yield b'data: {"choices":[{"delta":{"content":"late"}}]}\n'
+            yield b'data: {"usage":{"prompt_tokens":123}}\ndata: [DONE]\n'
+
+        @contextmanager
+        def blocked(*args, **kwargs):
+            yield chunks()
+
+        self.requests.side_effect = blocked
+        panel = self.panel
+        self.send("Wait")
+        self.wait(lambda: "first" in panel.transcript.toPlainText())
+        self.window.display_capture(snapshot(), "Synthetic")
+        self.assertTrue(panel.isVisible())
+        self.assertFalse(self.window.copy.isVisible())
+        self.window.tabs.setCurrentIndex(0)
+        self.assertTrue(self.window.copy.isVisible())
+        self.window.tabs.setCurrentIndex(3)
+        panel.release.click()
+        self.wait(lambda: panel.model is None)
+        gate.set()
+        self.assertEqual(panel.history, [])
+        self.assertEqual(panel.prompt.toPlainText(), "Wait")
+        self.assertNotIn("late", panel.transcript.toPlainText())
+
+    def test_truncation_preserves_prior_turns(self):
+        panel = self.panel
+        self.send("Start")
+        self.wait(lambda: len(panel.history) == 2)
+        self.requests.side_effect = lambda *a, **k: stream(b"cut", b"length")
+        self.send("Next")
+        self.wait(panel.error.isVisible)
+        self.assertTrue(panel.idle.isActive())
+        self.assertTrue(panel.send.isEnabled())
+        self.assertIn("Token limit", panel.error.text())
+        self.assertEqual(len(panel.history), 2)
+        self.assertEqual(panel.prompt.toPlainText(), "Next")
+
+        self.requests.side_effect = lambda *a, **k: stream()
+        panel.send.click()
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.server.call_count, 1)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][1:], panel.history[:-1])
+
+    def test_full_context_can_start_over_without_reload(self):
+        panel = self.panel
+        self.requests.side_effect = ContextFull("Choose New chat")
+        self.send("Large prompt")
+        self.wait(panel.error.isVisible)
+        self.assertIn("New chat", panel.error.text())
+        self.assertEqual(panel.history, [])
+        self.assertEqual(panel.prompt.toPlainText(), "Large prompt")
+        panel.clear.click()
+        self.requests.side_effect = lambda *a, **k: stream()
+        self.send("Small prompt")
+        self.wait(lambda: len(panel.history) == 2)
+        self.assertEqual(self.server.call_count, 1)
+
+    def test_idle_exit_reports_code_and_reloads(self):
+        process = Mock()
+        process.poll.return_value = None
+
+        @contextmanager
+        def exiting(*args, **kwargs):
+            yield Session(1234, 0, 1, process)
+
+        self.server.side_effect = exiting
+        panel = self.panel
+        self.send("Start")
+        self.wait(lambda: len(panel.history) == 2)
+        process.poll.return_value = 3
+        self.wait(lambda: panel.model is None)
+        self.assertIn("code 3", panel.error.text())
+        self.assertFalse(panel.idle.isActive())
+        self.server.side_effect = synthetic_server
+        self.send("Continue")
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.server.call_count, 2)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][1:], panel.history[:-1])
+
+    def test_stop_during_load_never_sends(self):
+        starting = Event()
+
+        @contextmanager
+        def loading(*args, stop, **kwargs):
+            starting.set()
+            if stop.wait(5):
+                raise InterruptedError("Cancelled")
+            yield Session(1234, 0, 1, Mock(poll=lambda: None))
+
+        self.server.side_effect = loading
+        self.send("Cancel")
+        self.wait(starting.is_set)
+        self.panel.release.click()
+        self.wait(lambda: self.panel.model is None)
+        self.requests.assert_not_called()
+        self.assertEqual(self.panel.history, [])
+        self.assertTrue(self.panel.send.isEnabled())
+
+    def test_missing_model_and_retry(self):
+        self.config.side_effect = ValueError("No GGUF")
+        self.send("Hello")
+        self.wait(lambda: self.panel.model is None)
+        self.assertTrue(self.window.live.isEnabled())
+        self.assertEqual(self.panel.error.text(), "No GGUF")
+        self.config.side_effect = None
+        self.panel.send.click()
+        self.wait(lambda: len(self.panel.history) == 2)
+        model = self.panel.model
+        self.window.close()
+        self.assertTrue(model.stop.wait(1))
+        model.owner.join(2)
+        self.assertFalse(model.owner.is_alive())
