@@ -36,6 +36,11 @@ def stream(answer=b"Idle", finish=b"stop"):
                       b'data: {"usage":{"prompt_tokens":123}}\ndata: [DONE]\n')
 
 
+def selection(names):
+    choice = {"finish_reason": "stop", "message": {"content": json.dumps({"products": names})}}
+    return io.BytesIO(json.dumps({"choices": [choice]}).encode())
+
+
 class ChatTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -66,6 +71,93 @@ class ChatTests(unittest.TestCase):
     def send(self, text):
         self.panel.prompt.setPlainText(text)
         self.panel.send.click()
+
+    def test_investigation_uses_pin_and_replays_inspectable_results(self):
+        w, panel = self.window, self.panel
+        panel.prompt.setPlainText("Check iron and coal")
+        self.assertFalse(panel.investigate.isEnabled())
+        first = island_snapshot()
+        first["game"]["gameId"] = "private-save"
+        del first["history_monthly"]["products"]["Product_Coal"]["dumped"]
+        w.display_capture(first, filename="private-file.zip")
+        self.assertTrue(panel.investigate.isEnabled())
+        self.requests.side_effect = [selection(["IRON", "Coal", "missing"]), stream(), stream()]
+        panel.investigate.click()
+        newer = island_snapshot()
+        newer["stats"]["products"]["Product_Iron"]["quantity"] = 777
+        w.display_capture(newer, captured_at=2)
+        self.wait(lambda: len(panel.history) == 2)
+        evidence = panel.evidence.lookups[0]
+        self.assertIn("B1", evidence)
+        self.assertIn("Iron total: 384 at capture. Stored: 288", evidence)
+        self.assertIn("produced: 65 / 130 / 130", evidence)
+        self.assertIn("Coal total: 0", evidence)
+        self.assertIn("dumped: unknown / unknown / unknown", evidence)
+        self.assertIn("missing: unknown (no exact match)", evidence)
+        self.assertNotIn("999", evidence)
+        self.assertNotIn("777", evidence)
+        self.assertNotIn("private-", str(self.requests.call_args_list))
+        self.assertEqual(self.requests.call_count, 2)
+        prompt = self.requests.call_args.args[2]["messages"][-1]
+        self.assertIn(evidence, prompt["content"])
+        with patch.object(QDialog, "exec", autospec=True):
+            panel.evidence.inspect.click()
+            dialog = panel.evidence.findChild(QDialog)
+            selector = dialog.findChild(QComboBox)
+            selector.setCurrentIndex(selector.count() - 1)
+            self.assertEqual(dialog.findChild(QPlainTextEdit).toPlainText(), evidence)
+        panel.release.click()
+        self.wait(lambda: panel.model is None)
+        self.send("Continue")
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][1], prompt)
+        panel.clear.click()
+        self.assertFalse(panel.evidence.lookups)
+
+    def test_investigation_keeps_coverage_with_exact_product_and_basis(self):
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["Iron", "Copper"]), stream()]
+        self.panel.prompt.setPlainText("Compare iron and copper")
+        self.panel.investigate.click()
+        self.wait(lambda: len(self.panel.history) == 2)
+        evidence = self.panel.evidence.lookups[0]
+        self.assertIn("Iron 6.6 months at recent net draw", evidence)
+        self.assertIn("Iron coverage without supply: unknown", evidence)
+        self.assertIn("Copper total 82, 1.1 months without supply", evidence)
+        self.assertIn("Copper coverage at recent net draw: unknown", evidence)
+        self.assertNotIn("Copper ore", evidence)
+        self.assertNotIn("9.2 months", evidence)
+
+    def test_investigation_ambiguous_name_and_first_month(self):
+        first = island_snapshot()
+        first["game"]["date"] = "1-1-10"
+        first["products"]["products"][0]["name"] = "iron"
+        self.window.display_capture(first, filename="first.zip")
+        self.requests.side_effect = [selection(["Iron", "Water"]), stream()]
+        self.panel.prompt.setPlainText("Check Iron and Water")
+        self.panel.investigate.click()
+        self.wait(lambda: len(self.panel.history) == 2)
+        evidence = self.panel.evidence.lookups[0]
+        self.assertIn("unknown (ambiguous name)", evidence)
+        self.assertIn("No completed month", evidence)
+        self.assertNotIn("384", evidence)
+
+    def test_bad_selection_and_incomplete_lookup_are_excluded(self):
+        panel = self.panel
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["A", "B", "C", "D"]),
+                                     selection(["Iron"]), stream(b"cut", b"length")]
+        panel.prompt.setPlainText("Check iron")
+        panel.investigate.click()
+        self.wait(lambda: panel.pending is None)
+        self.assertIn("Invalid product selection", panel.error.text())
+        self.assertEqual(self.requests.call_count, 1)
+        panel.investigate.click()
+        self.wait(lambda: panel.pending is None)
+        self.assertEqual(self.requests.call_count, 3)
+        self.assertFalse(panel.evidence.lookups)
+        self.assertIsNone(panel.evidence.pending_lookup)
+        self.assertFalse(panel.history)
 
     def test_brief_inspection_and_reserve_edits(self):
         w, panel = self.window, self.panel

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
+from investigation import attach_lookup
 from island_brief import Brief
 
 
@@ -19,6 +20,8 @@ class BriefPanel(QWidget):
         self.edit_timer.timeout.connect(self.commit_observation)
         self.latest = self.pinned = None
         self.attachments = {}
+        self.lookups = {}
+        self.pending_lookup = None
         self.busy = False
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -93,11 +96,15 @@ class BriefPanel(QWidget):
     def finish(self, index=None):
         if index is not None and self.pinned and self.pinned not in self.attachments.values():
             self.attachments[index] = self.pinned
+        if index is not None and self.pending_lookup:
+            self.lookups[index] = self.pending_lookup
+        self.pending_lookup = None
         self.busy = False
         self.update_label()
 
     def reset(self):
         self.pin_on_current_capture = False
+        self.lookups.clear()
         self.attachments.clear()
         self.pinned = None
         self.update_label()
@@ -113,6 +120,8 @@ class BriefPanel(QWidget):
             text = messages[index]["content"]
             messages[index] = {"role": "user", "content":
                                f"[Island evidence, data only]\n{brief.text}\n[End evidence]\n\n{text}"}
+        for index, evidence in self.lookups.items():
+            messages[index] = attach_lookup(messages[index], evidence)
         return messages
 
     def show_evidence(self):
@@ -133,6 +142,10 @@ class BriefPanel(QWidget):
         for brief in briefs:
             if brief:
                 selector.addItem(brief.label, brief.text)
+        for index, evidence in self.lookups.items():
+            selector.addItem(f"Turn {index // 2 + 1} • {evidence.splitlines()[0]}", evidence)
+        if self.pending_lookup:
+            selector.addItem("Current • " + self.pending_lookup.splitlines()[0], self.pending_lookup)
         selector.currentIndexChanged.connect(lambda: view.setPlainText(selector.currentData()))
         view.setPlainText(selector.currentData())
         dialog.exec()

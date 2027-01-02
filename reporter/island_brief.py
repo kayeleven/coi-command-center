@@ -53,6 +53,7 @@ class Summary:
     source: str
     body: str
     reserve: Optional[float]
+    products: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,27 @@ def measured_history(series, count):
     return [value if type(value) in (int, float) else None for value in samples]
 
 
-def summarize(report, live, paused, inventory, monthly, findings, changes):
+def product_evidence(inventory, monthly, months, checks):
+    for key, (name, total, stored) in inventory.items():
+        name = short(name, 80)
+        lines = [f"{name} total: {show(total)} at capture. Stored: {show(stored)}."]
+        history = monthly.get(key)
+        if months:
+            lines.append("Completed months: " + " / ".join(months))
+            for field in ("produced", "consumed", "dumped"):
+                series = history.get(field) if isinstance(history, dict) else None
+                values = measured_history(series, len(months))
+                lines.append(field + ": " + " / ".join(show(n) for n in values))
+        else:
+            lines.append("No completed month. Flows unknown.")
+        # Use the exact diagnostic key. Copper and Copper ore have different estimates.
+        for rule, basis in (("reserve", "without supply"), ("draw", "at recent net draw")):
+            finding = checks.messages.get((key, rule)) if checks and months else None
+            lines.append(short(finding) if finding else f"{name} coverage {basis}: unknown.")
+        yield name, "\n".join(lines)
+
+
+def summarize(report, live, paused, inventory, monthly, findings, changes, checks=None):
     mode = "Archive"
     if live:
         mode = "Live"
@@ -132,4 +153,5 @@ def summarize(report, live, paused, inventory, monthly, findings, changes):
         lines.append("No positive research use identified in available completed months. Demand unknown.")
     lines.extend(["", *changes, "", "Coverage is selective. Unlisted products and services are unassessed.",
                   "Totals cannot establish delivery, local buffers, facility counts or operation."])
-    return Summary(source, "\n".join(lines), report.reserve)
+    return Summary(source, "\n".join(lines), report.reserve,
+                   tuple(product_evidence(inventory, monthly, months, checks)))

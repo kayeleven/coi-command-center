@@ -13,7 +13,9 @@ Open **Assistant** in the Windows dashboard before or after loading a capture. S
 3. Automatic refresh, opening another save and editing the reserve leave the pinned brief intact. **Use latest** selects the displayed dashboard evidence for your next question. It makes no game request. Use **View evidence** to revisit earlier briefs used in the conversation. Each brief appears once in the message history, which is resent with each request.
 4. **New chat** clears the conversation and its pins. The dashboard capture remains available. Start a new chat when switching saves to avoid mixing discussions. Closing Command Center ends the session.
 
-The model receives selected evidence, never the raw archive or a live feed. It cannot query additional products or view screenshots yet. Check numerical claims against the brief. Island stock alone cannot establish delivery.
+**Investigate** asks the local model to select up to three products before answering. Try “Check iron and coal use last month.” This adds one model request. **Send** and Enter skip the lookup. Both use the pinned capture. No additional game reads occur.
+
+Open **View evidence** and select the investigation by turn to check the exact results. They include total and stored quantities and up to three completed months of production, consumption and dumping. Each coverage estimate comes from the matching Island check for that product. Missing estimates remain unknown. Names must match the capture’s display names, ignoring case. Missing or ambiguous names return unknown. The model can select the wrong product or misread figures. Completed results stay in chat history until **New chat**. The model receives selected evidence only and cannot see screenshots. Island stock alone cannot establish delivery.
 
 ### Model controls
 
