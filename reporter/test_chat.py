@@ -36,6 +36,11 @@ def stream(answer=b"Idle", finish=b"stop"):
                       b'data: {"usage":{"prompt_tokens":123}}\ndata: [DONE]\n')
 
 
+def selection(names):
+    choice = {"finish_reason": "stop", "message": {"content": json.dumps({"products": names})}}
+    return io.BytesIO(json.dumps({"choices": [choice]}).encode())
+
+
 class ChatTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -49,7 +54,8 @@ class ChatTests(unittest.TestCase):
     def setUp(self):
         self.config = self.mocked("chat.configuration", return_value=("server", Path("model.gguf"), None, None))
         self.server = self.mocked("chat.server", side_effect=synthetic_server)
-        self.requests = self.mocked("chat.request", side_effect=lambda *a, **k: stream())
+        self.requests = self.mocked("chat.request", side_effect=lambda port, path, payload, **kw:
+                                    stream() if payload["stream"] else selection([]))
         self.window = Dashboard()
         self.addCleanup(self.window.close)
         self.window.show()
@@ -66,6 +72,177 @@ class ChatTests(unittest.TestCase):
     def send(self, text):
         self.panel.prompt.setPlainText(text)
         self.panel.send.click()
+
+    def test_investigation_uses_pin_and_replays_inspectable_results(self):
+        w, panel = self.window, self.panel
+        panel.prompt.setPlainText("Check iron and coal")
+        first = island_snapshot()
+        first["game"]["gameId"] = "private-save"
+        del first["history_monthly"]["products"]["Product_Coal"]["dumped"]
+        w.display_capture(first, filename="private-file.zip")
+        self.requests.side_effect = [selection(["IRON", "Coal", "missing"]), stream(),
+                                     selection(["Iron"]), stream()]
+        panel.send.click()
+        newer = island_snapshot()
+        newer["stats"]["products"]["Product_Iron"]["quantity"] = 777
+        w.display_capture(newer, captured_at=2)
+        self.wait(lambda: len(panel.history) == 2)
+        evidence = panel.evidence.lookups[0]
+        self.assertIn("B1", evidence)
+        self.assertIn("Iron total: 384 at capture. Stored: 288", evidence)
+        self.assertIn("produced: 65 / 130 / 130", evidence)
+        self.assertIn("Coal total: 0", evidence)
+        self.assertIn("dumped: unknown / unknown / unknown", evidence)
+        self.assertIn("missing: unknown (no exact match)", evidence)
+        self.assertNotIn("999", evidence)
+        self.assertNotIn("777", evidence)
+        self.assertNotIn("private-", str(self.requests.call_args_list))
+        self.assertEqual(self.requests.call_count, 2)
+        prompt = self.requests.call_args.args[2]["messages"][-1]
+        self.assertIn(evidence, prompt["content"])
+        with patch.object(QDialog, "exec", autospec=True):
+            panel.evidence.inspect.click()
+            dialog = panel.evidence.findChild(QDialog)
+            selector = dialog.findChild(QComboBox)
+            selector.setCurrentIndex(selector.count() - 1)
+            self.assertEqual(dialog.findChild(QPlainTextEdit).toPlainText(), evidence)
+        panel.release.click()
+        self.wait(lambda: panel.model is None)
+        panel.prompt.setPlainText("And iron now?")
+        QTest.keyClick(panel.prompt, Qt.Key_Return)
+        self.wait(lambda: len(panel.history) == 4)
+        self.assertEqual(self.requests.call_args.args[2]["messages"][1], prompt)
+        self.assertIn("Iron total: 777", panel.evidence.lookups[2])
+        self.assertIn("B2", panel.evidence.lookups[2])
+        self.assertIn(panel.evidence.latest.text, self.requests.call_args_list[2].args[2]["messages"][-1]["content"])
+        panel.clear.click()
+        self.assertFalse(panel.evidence.lookups)
+
+    def test_auto_selection_can_skip_lookup_and_chat_only_skips_selection(self):
+        self.send("Hi")
+        self.wait(lambda: len(self.panel.history) == 2)
+        self.assertEqual(self.requests.call_count, 1)
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.send("Explain your role")
+        self.wait(lambda: len(self.panel.history) == 4)
+        self.assertEqual(self.requests.call_count, 3)
+        self.assertFalse(self.panel.evidence.lookups)
+        sent = self.requests.call_args.args[2]["messages"][-1]["content"]
+        self.assertIn(self.panel.evidence.latest.text, sent)
+        self.assertNotIn("[Product evidence", sent)
+
+    def test_investigation_keeps_coverage_with_exact_product_and_basis(self):
+        first = island_snapshot()
+        del first["history_monthly"]["products"]["Product_Coal"]["dumped"]
+        first["stats"]["products"]["Product_Water"]["quantity"] = 500000
+        self.window.display_capture(first, captured_at=1)
+        self.requests.side_effect = [selection(["Iron", "Copper", "Water"]), stream()]
+        self.panel.prompt.setPlainText("Compare iron and copper")
+        self.panel.send.click()
+        self.wait(lambda: len(self.panel.history) == 2)
+        evidence = self.panel.evidence.lookups[0]
+        self.assertIn("Iron 6.6 months at recent net draw", evidence)
+        self.assertIn("Iron 2.3 months without supply", evidence)
+        self.assertIn("Copper 1.1 months without supply", evidence)
+        self.assertIn("Copper 2.0 months at recent net draw", evidence)
+        self.assertIn("Water 892.9 months without supply", evidence)
+        self.assertIn("Water 3,488.4 months at recent net draw", evidence)
+        self.assertNotIn("Copper ore", evidence)
+        self.assertNotIn("9.2 months", evidence)
+
+    def test_direct_inventory_questions_skip_model_selection_in_fresh_chats(self):
+        first = island_snapshot()
+        first["products"]["products"][-2]["name"] = "Concrete slab"
+        first["products"]["products"][-1]["name"] = "Potato"
+        self.window.display_capture(first, captured_at=1)
+        for question, expected in [
+            ("How much concrete do I have?", "Concrete slab total: 291"),
+            ("How many concrete slabs do I have?", "Concrete slab total: 291"),
+            ("Concrete slabs?", "Concrete slab total: 291"),
+            ("How many potatos do I have?", "Potato total: 1,220"),
+            ("How many potatoes do we have?", "Potato total: 1,220"),
+            ("How much copper do I have?", "Copper total: 82"),
+        ]:
+            with self.subTest(question=question):
+                self.requests.reset_mock()
+                self.send(question)
+                self.wait(lambda: len(self.panel.history) == 2)
+                self.assertEqual(self.requests.call_count, 1)
+                lookup = self.panel.evidence.lookups[0]
+                self.assertIn(expected, lookup)
+                self.assertNotIn("Copper ore", lookup)
+                sent = self.requests.call_args.args[2]["messages"][-1]["content"]
+                self.assertIn(lookup, sent)
+                self.assertTrue(sent.endswith(question))
+                self.panel.clear.click()
+
+    def test_inventory_match_respects_capture_names(self):
+        from investigation import inventory_name
+        self.assertEqual(inventory_name("How much concrete do I have?", ["Concrete", "Concrete slab"]),
+                         "concrete")
+        self.assertIsNone(inventory_name("How much concrete do I have?", ["Concrete mixer"]))
+        self.assertIsNone(inventory_name("How much copper do I have?", ["Copper ore"]))
+        self.assertIsNone(inventory_name("How do I make concrete slabs?", ["Concrete slab"]))
+
+    def test_selector_gets_only_turn_catalog_and_answer_gets_only_lookup(self):
+        first = island_snapshot()
+        first["products"]["products"][-2]["name"] = "Concrete slab"
+        self.window.display_capture(first, captured_at=1)
+        self.requests.side_effect = [selection(["Concrete slab"]), stream(), selection([]), stream()]
+        self.send("Check concrete")
+        self.window.display_capture(island_snapshot(), filename="different.zip")
+        self.wait(lambda: len(self.panel.history) == 2)
+        selector, answer = [call.args[2] for call in self.requests.call_args_list]
+        schema = selector["response_format"]["schema"]["properties"]["products"]
+        self.assertEqual(schema["maxItems"], 3)
+        self.assertIn("Concrete slab", schema["items"]["enum"])
+        self.assertNotIn("Sand", schema["items"]["enum"])
+        self.assertIn("Concrete slab", selector["messages"][-1]["content"])
+        self.assertNotIn("Current product catalog", str(answer))
+        self.assertIn("Concrete slab total: 291", self.panel.evidence.lookups[0])
+        self.send("And now?")
+        self.wait(lambda: len(self.panel.history) == 4)
+        schema = self.requests.call_args_list[2].args[2]["response_format"]["schema"]
+        names = schema["properties"]["products"]["items"]["enum"]
+        self.assertIn("Sand", names)
+        self.assertNotIn("Concrete slab", names)
+
+    def test_investigation_ambiguous_name_and_first_month(self):
+        first = island_snapshot()
+        first["game"]["date"] = "1-1-10"
+        first["products"]["products"][0]["name"] = "iron"
+        self.window.display_capture(first, filename="first.zip")
+        self.requests.side_effect = [selection(["Iron", "Water"]), stream()]
+        self.panel.prompt.setPlainText("Check Iron and Water")
+        self.panel.send.click()
+        self.wait(lambda: len(self.panel.history) == 2)
+        evidence = self.panel.evidence.lookups[0]
+        self.assertIn("unknown (ambiguous name)", evidence)
+        self.assertIn("No completed month", evidence)
+        self.assertNotIn("384", evidence)
+
+    def test_failed_selection_answers_from_brief_and_incomplete_turn_is_excluded(self):
+        panel = self.panel
+        self.window.display_capture(island_snapshot(), captured_at=1)
+        self.requests.side_effect = [selection(["A", "B", "C", "D"]), stream(),
+                                     io.BytesIO(b'{'), stream(), selection(["Iron"]), stream(b"cut", b"length")]
+        for index in (0, 2):
+            self.send("Hello")
+            self.wait(lambda: panel.pending is None)
+            self.assertIn("Product lookup failed", panel.error.text())
+            self.assertTrue(panel.error.isVisible())
+            selector, answer = [call.args[2]["messages"] for call in self.requests.call_args_list[-2:]]
+            self.assertEqual(selector[:-1], answer[:-1])
+            self.assertTrue(selector[-1]["content"].startswith(answer[-1]["content"]))
+            self.assertIn(panel.evidence.latest.text, answer[1]["content"])
+            self.assertNotIn("Current product catalog", str(answer))
+            self.assertEqual(len(panel.history), index + 2)
+        self.send("Check iron")
+        self.wait(lambda: panel.pending is None)
+        self.assertEqual(self.requests.call_count, 6)
+        self.assertFalse(panel.evidence.lookups)
+        self.assertIsNone(panel.evidence.pending_lookup)
+        self.assertEqual(len(panel.history), 4)
 
     def test_brief_inspection_and_reserve_edits(self):
         w, panel = self.window, self.panel
@@ -96,15 +273,15 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(evidence.pinned, brief)
         self.assertIn("75%", evidence.latest.text)
         self.assertNotIn("75%", brief.text)
-        self.assertTrue(evidence.adopt.isVisible())
+        self.assertIn(evidence.latest.label, evidence.label.text())
         w.reading.setText("0")
         self.wait(lambda: evidence.latest is brief)
-        self.assertFalse(evidence.adopt.isVisible())
+        self.assertIn(brief.label, evidence.label.text())
         w.display_capture(snapshot(), filename="other.zip")
         w.reading.setText("0")
         self.wait(lambda: evidence.latest.summary == brief.summary)
         self.assertIsNot(evidence.latest, brief)
-        self.assertTrue(evidence.adopt.isVisible())
+        self.assertIn(evidence.latest.label, evidence.label.text())
         panel.clear.click()
         self.assertIsNone(evidence.pinned)
         self.assertEqual(evidence.attachments, {})
@@ -121,7 +298,7 @@ class ChatTests(unittest.TestCase):
         QTest.qWait(400)
         self.assertIsNone(evidence.latest.summary.reserve)
 
-    def test_refresh_during_load_and_explicit_adoption(self):
+    def test_refresh_during_load_updates_next_turn_after_unload(self):
         w, panel = self.window, self.panel
         evidence = panel.evidence
         first = island_snapshot()
@@ -140,7 +317,8 @@ class ChatTests(unittest.TestCase):
         newer["stats"]["products"]["Product_Iron"]["quantity"] = 300
         w.display_capture(newer, captured_at=3)
         latest = evidence.latest
-        self.assertFalse(evidence.adopt.isEnabled())
+        self.assertIn(brief.label, evidence.label.text())
+        self.assertIn(latest.label, evidence.label.text())
         self.assertIn("Iron: 384 to 300 (-84)", latest.text)
         self.wait(lambda: len(panel.history) == 2)
         prompt = self.requests.call_args.args[2]["messages"][-1]["content"]
@@ -152,12 +330,13 @@ class ChatTests(unittest.TestCase):
         self.wait(lambda: len(panel.history) == 4)
         sent = self.requests.call_args.args[2]["messages"]
         self.assertEqual(sent[1]["content"], prompt)
-        self.assertEqual(sent[-1]["content"], "Follow up")
-        evidence.adopt.click()
+        self.assertIn(latest.text, sent[-1]["content"])
+        self.assertNotIn(brief.text, sent[-1]["content"])
+        self.assertIs(evidence.pinned, latest)
         self.send("Reassess")
         self.wait(lambda: len(panel.history) == 6)
         sent = self.requests.call_args.args[2]["messages"]
-        self.assertIn(latest.text, sent[-1]["content"])
+        self.assertEqual(sent[-1]["content"], "Reassess")
         self.assertEqual(list(evidence.attachments.values()), [brief, latest])
         self.assertIn("You  •  B1", panel.transcript.toPlainText())
         self.assertIn("You  •  B2", panel.transcript.toPlainText())

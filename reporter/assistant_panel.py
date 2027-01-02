@@ -225,8 +225,9 @@ class Assistant(QWidget):
         self.controls()
 
     def ask(self):
-        self.status.setText("Thinking…")
-        self.model.send(self.evidence.messages(self.history, self.pending))
+        brief = self.evidence.pinned
+        self.status.setText("Checking whether product details are needed…" if brief else "Thinking…")
+        self.model.send(self.evidence.messages(self.history, self.pending), brief, self.pending)
 
     def speaker(self, name, color):
         cursor = QTextCursor(self.transcript.document())
@@ -293,6 +294,12 @@ class Assistant(QWidget):
             elif event == "ready":
                 self.status.setToolTip(value)
                 self.ask()
+            elif event == "skipped":
+                self.error.setText(value)
+                self.error.show()
+            elif event == "lookup":
+                self.evidence.pending_lookup = value
+                self.status.setText("Product lookup in View evidence • Thinking…")
             elif event == "text":
                 self.status.setText("Responding…")
                 self.partial.append(value)

@@ -135,16 +135,29 @@ class Processes:
             yield f"{self.label(key)} | {labels('consumed')} -> {labels('produced')}"
 
 
+def net_flows(produced, consumed, dumped):
+    return [made - used - loss for made, used, loss in zip(produced, consumed, dumped)]
+
+
+def recent_rate(completed):
+    window = completed[-3:]
+    return mean(window) if window and None not in window else None
+
+
+def coverage_months(quantity, draw):
+    if quantity is not None and draw is not None and draw > 0:
+        return quantity / draw
+
+
 def enrich(d, product, q, p, c):
     h = d["history_monthly"]["products"][product]
     dumped = h.get("dumped", [])[:-1]
-    net = [made - used - loss for made, used, loss in zip(p, c, dumped)]
-    recent_use = mean(c[-3:]) if c else 0
+    net = net_flows(p, c, dumped)
     events = [i for i, n in enumerate(p) if n]
     gaps = [b - a for a, b in zip(events, events[1:])]
     intermittent = len(events) >= 2 and len(events) <= len(p) / 2 and max(gaps) > 1
     return dict(
-        gross=q / recent_use if recent_use else None,
+        gross=coverage_months(q, recent_rate(c)),
         dump=dumped, net=net, balance=balances(d, product),
         events=events, gaps=gaps, intermittent=intermittent,
         history=h, stored_days=d["history_daily"]["products"][product].get("stored", [])[:-1][-30:]

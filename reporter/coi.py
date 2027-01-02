@@ -1,6 +1,6 @@
 """COI v2.2 | Windows desktop and command-line reports, Python 3.9+."""
 
-from diagnostics import FLOWS, Processes, diagnostics, enrich
+from diagnostics import FLOWS, Processes, coverage_months, diagnostics, enrich, recent_rate
 
 import argparse
 import json
@@ -139,10 +139,8 @@ def metrics(d):
         q = s["quantity"]
         extra = enrich(d, i, q, p, c)
         nets = extra["net"] or [a - b for a, b in zip(p, c)]
-        made = mean(p[-3:]) if p else None
-        used = mean(c[-3:]) if c else None
-        net = mean(nets[-3:]) if nets else None
-        cover = q / -net if net is not None and net < 0 else None
+        made, used, net = recent_rate(p), recent_rate(c), recent_rate(nets)
+        cover = coverage_months(q, -net if net is not None else None)
         flags = []
         if daily and ((0 in daily and max(daily) > 0) or (q == 0 and daily[-1] > 0)):
             flags.append(

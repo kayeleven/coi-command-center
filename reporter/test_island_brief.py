@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from island_brief import Brief, comparison, summarize
+from island_brief import Brief, comparison, product_evidence, summarize
 from maintenance import analyze
 from test_coi import data
 
@@ -63,3 +63,19 @@ class BriefTests(unittest.TestCase):
         text = "\n".join(comparison(before, [], delta))
         self.assertIn(delta.unavailable, text)
         self.assertNotIn("0 new", text)
+
+    def test_lookup_distinguishes_missing_zero_and_non_declining_flows(self):
+        def lookup(total=12, made=4, used=4, dumped=0, key="x"):
+            history = dict(produced=[made, 999], consumed=[used, 999], dumped=[dumped, 999])
+            return dict(product_evidence({key: ("X", total, 9)}, {key: history}, ["Jan Y1"]))["X"]
+
+        self.assertIn("no recent net draw", lookup())
+        self.assertIn("no recent net draw", lookup(made=5))
+        self.assertIn("no recent consumption", lookup(used=0))
+        self.assertIn("6.0 months at recent net draw", lookup(dumped=2))
+        self.assertIn("0.0 months without supply", lookup(total=0))
+        self.assertIn("3.0 months without supply", lookup(dumped=None))
+        self.assertIn("at recent net draw: unknown", lookup(dumped=None))
+        self.assertIn("without supply: unknown", lookup(used=None))
+        self.assertIn("without supply: unknown", lookup(total=None))
+        self.assertIn("does not apply", lookup(key="Product_Waste"))

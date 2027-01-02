@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from diagnostics import recent_completed
+from coi import RESIDUES
+from diagnostics import coverage_months, net_flows, recent_completed, recent_rate
 from maintenance import game_dates, show
 
 
@@ -53,6 +54,7 @@ class Summary:
     source: str
     body: str
     reserve: Optional[float]
+    products: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,42 @@ class Brief:
 def measured_history(series, count):
     samples = recent_completed(series if isinstance(series, list) else [], count)
     return [value if type(value) in (int, float) else None for value in samples]
+
+
+def coverage_line(name, total, draw, basis, no_draw):
+    months = coverage_months(total, draw)
+    if months is not None:
+        return f"Calculated | {name} {months:,.1f} months {basis}."
+    reason = no_draw if draw is not None and draw <= 0 else "unknown"
+    return f"{name} coverage {basis}: {reason}."
+
+
+def product_evidence(inventory, monthly, months):
+    for key, (name, total, stored) in inventory.items():
+        name = short(name, 80)
+        lines = [f"{name} total: {show(total)} at capture. Stored: {show(stored)}."]
+        history = monthly.get(key)
+        flows = {}
+        if months:
+            lines.append("Completed months: " + " / ".join(months))
+            for field in ("produced", "consumed", "dumped"):
+                series = history.get(field) if isinstance(history, dict) else None
+                values = measured_history(series, len(months))
+                flows[field] = values
+                lines.append(field + ": " + " / ".join(show(n) for n in values))
+        else:
+            lines.append("No completed month. Flows unknown.")
+        if key in RESIDUES:
+            lines.append("Stock coverage does not apply to disposal products.")
+        else:
+            use = recent_rate(flows.get("consumed", []))
+            # Never fill missing disposal with zero or shift mismatched months.
+            draw = None
+            if flows and all(None not in values for values in flows.values()):
+                draw = -recent_rate(net_flows(**flows))
+            lines.append(coverage_line(name, total, use, "without supply", "no recent consumption"))
+            lines.append(coverage_line(name, total, draw, "at recent net draw", "no recent net draw"))
+        yield name, "\n".join(lines)
 
 
 def summarize(report, live, paused, inventory, monthly, findings, changes):
@@ -132,4 +170,5 @@ def summarize(report, live, paused, inventory, monthly, findings, changes):
         lines.append("No positive research use identified in available completed months. Demand unknown.")
     lines.extend(["", *changes, "", "Coverage is selective. Unlisted products and services are unassessed.",
                   "Totals cannot establish delivery, local buffers, facility counts or operation."])
-    return Summary(source, "\n".join(lines), report.reserve)
+    return Summary(source, "\n".join(lines), report.reserve,
+                   tuple(product_evidence(inventory, monthly, months)))
