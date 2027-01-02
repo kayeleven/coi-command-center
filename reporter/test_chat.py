@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QHelpEvent
-    from PySide6.QtWidgets import QToolTip
+    from PySide6.QtWidgets import QToolTip, QDialog, QPlainTextEdit, QComboBox
     from PySide6.QtTest import QTest
     from dashboard import QApplication, Dashboard
 except ModuleNotFoundError as exc:
@@ -19,7 +19,7 @@ except ModuleNotFoundError as exc:
         raise
     raise unittest.SkipTest("Install requirements.txt to exercise chat")
 
-from test_dashboard import snapshot
+from test_dashboard import snapshot, island_snapshot
 from local_inference import Session, ContextFull
 from assistant_panel import display_markdown
 
@@ -66,6 +66,123 @@ class ChatTests(unittest.TestCase):
     def send(self, text):
         self.panel.prompt.setPlainText(text)
         self.panel.send.click()
+
+    def test_brief_inspection_and_reserve_edits(self):
+        w, panel = self.window, self.panel
+        evidence = panel.evidence
+        w.display_capture(snapshot(), filename="private-filename.zip")
+        w.reading.setText("0")
+        self.wait(lambda: evidence.latest.summary.reserve == 0)
+        brief = evidence.latest
+        self.assertIn("player observation): 0%", brief.text)
+        self.assertNotIn("private-filename", brief.text)
+        self.assertIn("Archive", brief.label)
+        self.assertNotIn("capture started", brief.label)
+        self.assertIn(w.island.alerts.messages[0], brief.text)
+        self.assertTrue(evidence.inspect.isVisible())
+        self.assertIsNone(panel.model)
+        with patch.object(QDialog, "exec", autospec=True):
+            evidence.inspect.click()
+            dialog = evidence.findChild(QDialog)
+            self.assertEqual(dialog.findChild(QPlainTextEdit).toPlainText(), brief.text)
+            self.assertEqual(dialog.findChild(QComboBox).currentText(), brief.label)
+        self.config.assert_not_called()
+        self.send("State?")
+        self.wait(lambda: len(panel.history) == 2)
+        w.reading.selectAll()
+        QTest.keyClicks(w.reading, "75")
+        self.wait(lambda: evidence.latest.summary.reserve == 75)
+        self.assertEqual(evidence.latest.number, brief.number + 1)
+        self.assertEqual(evidence.pinned, brief)
+        self.assertIn("75%", evidence.latest.text)
+        self.assertNotIn("75%", brief.text)
+        self.assertTrue(evidence.adopt.isVisible())
+        w.reading.setText("0")
+        self.wait(lambda: evidence.latest is brief)
+        self.assertFalse(evidence.adopt.isVisible())
+        w.display_capture(snapshot(), filename="other.zip")
+        w.reading.setText("0")
+        self.wait(lambda: evidence.latest.summary == brief.summary)
+        self.assertIsNot(evidence.latest, brief)
+        self.assertTrue(evidence.adopt.isVisible())
+        panel.clear.click()
+        self.assertIsNone(evidence.pinned)
+        self.assertEqual(evidence.attachments, {})
+
+    def test_send_commits_pending_reserve_and_new_capture_cancels_edits(self):
+        w, evidence = self.window, self.panel.evidence
+        w.display_capture(snapshot(), filename="first.zip")
+        w.reading.setText("75")
+        self.send("State?")
+        self.assertEqual(evidence.pinned.summary.reserve, 75)
+        w.reading.setText("30")
+        w.display_capture(snapshot(), filename="second.zip")
+        self.wait(lambda: len(self.panel.history) == 2)
+        QTest.qWait(400)
+        self.assertIsNone(evidence.latest.summary.reserve)
+
+    def test_refresh_during_load_and_explicit_adoption(self):
+        w, panel = self.window, self.panel
+        evidence = panel.evidence
+        first = island_snapshot()
+        first["game"]["gameId"] = "private-save"
+        first["game"]["isPaused"] = True
+        w.display_capture(first, captured_at=1)
+        brief = evidence.latest
+        self.assertIn("Live (paused)", brief.label)
+        self.assertIn("capture started at tick", brief.label)
+        self.assertNotIn("private-save", brief.text)
+        w.display_capture(first, captured_at=2)
+        self.assertIs(evidence.latest, brief)
+        self.send("Assess")
+        newer = island_snapshot()
+        newer["game"].update(gameId="private-save", tick=11)
+        newer["stats"]["products"]["Product_Iron"]["quantity"] = 300
+        w.display_capture(newer, captured_at=3)
+        latest = evidence.latest
+        self.assertFalse(evidence.adopt.isEnabled())
+        self.assertIn("Iron: 384 to 300 (-84)", latest.text)
+        self.wait(lambda: len(panel.history) == 2)
+        prompt = self.requests.call_args.args[2]["messages"][-1]["content"]
+        self.assertIn(brief.text, prompt)
+        self.assertNotIn(latest.text, prompt)
+        panel.release.click()
+        self.wait(lambda: panel.model is None)
+        self.send("Follow up")
+        self.wait(lambda: len(panel.history) == 4)
+        sent = self.requests.call_args.args[2]["messages"]
+        self.assertEqual(sent[1]["content"], prompt)
+        self.assertEqual(sent[-1]["content"], "Follow up")
+        evidence.adopt.click()
+        self.send("Reassess")
+        self.wait(lambda: len(panel.history) == 6)
+        sent = self.requests.call_args.args[2]["messages"]
+        self.assertIn(latest.text, sent[-1]["content"])
+        self.assertEqual(list(evidence.attachments.values()), [brief, latest])
+        self.assertIn("You  •  B1", panel.transcript.toPlainText())
+        self.assertIn("You  •  B2", panel.transcript.toPlainText())
+        self.assertEqual(panel.history[0]["content"], "Assess")
+        with patch.object(QDialog, "exec", autospec=True):
+            evidence.inspect.click()
+            dialog = evidence.findChild(QDialog)
+            selector = dialog.findChild(QComboBox)
+            self.assertEqual(selector.count(), 2)
+            selector.setCurrentIndex(1)
+            self.assertEqual(dialog.findChild(QPlainTextEdit).toPlainText(), brief.text)
+
+    def test_reset_and_archive_never_borrow_a_live_comparison(self):
+        w = self.window
+        d = island_snapshot()
+        w.display_capture(d, captured_at=1)
+        d["game"]["tick"] = 12
+        w.display_capture(d, captured_at=2)
+        self.assertIn("Changes since LIVE", self.panel.evidence.latest.text)
+        d["game"]["tick"] = 1
+        w.display_capture(d, captured_at=3)
+        self.assertIn("New baseline", self.panel.evidence.latest.text)
+        w.display_capture(snapshot(), filename="old.zip")
+        self.assertNotIn("Changes since LIVE", self.panel.evidence.latest.text)
+        self.assertIn("No live comparison", self.panel.evidence.latest.text)
 
     def test_composer_and_markdown_history(self):
         panel = self.panel

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextEdit, QToolTip, QVBoxLayout, QWidget,
 )
 
+from brief_panel import BriefPanel
 from chat import LocalModel
 
 
@@ -148,11 +149,8 @@ class Assistant(QWidget):
         self.clear = QPushButton("New chat")
         self.clear.clicked.connect(self.reset)
         controls.addWidget(self.clear)
-        scope = QLabel("Local chat  •  This session only. The assistant sees your messages. "
-                       "It cannot inspect captures, game data or screenshots yet.")
-        scope.setObjectName("muted")
-        scope.setWordWrap(True)
-        layout.addWidget(scope)
+        self.evidence = BriefPanel()
+        layout.addWidget(self.evidence)
         self.transcript = Transcript()
         self.transcript.setReadOnly(True)
         self.transcript.setUndoRedoEnabled(False)
@@ -193,6 +191,7 @@ class Assistant(QWidget):
 
     def reset(self):
         self.history.clear()
+        self.evidence.reset()
         self.transcript.clear()
         self.prompt.clear()
         self.error.hide()
@@ -211,7 +210,9 @@ class Assistant(QWidget):
         self.error.hide()
         self.pending = self.prompt.toPlainText().strip()
         self.prompt.clear()
-        self.speaker("You", "#ffbb54")
+        self.evidence.begin()
+        brief = self.evidence.pinned
+        self.speaker(f"You  •  B{brief.number}" if brief else "You", "#ffbb54")
         self.append(self.pending)
         self.speaker("Assistant", "#62cbbb")
         self.answer_start = self.transcript.textCursor().position()
@@ -225,7 +226,7 @@ class Assistant(QWidget):
 
     def ask(self):
         self.status.setText("Thinking…")
-        self.model.send([*self.history, {"role": "user", "content": self.pending}])
+        self.model.send(self.evidence.messages(self.history, self.pending))
 
     def speaker(self, name, color):
         cursor = QTextCursor(self.transcript.document())
@@ -304,6 +305,7 @@ class Assistant(QWidget):
                     self.preview.stop()
                     self.partial.clear()
                     self.format_answer(value)
+                    self.evidence.finish(len(self.history))
                     self.history.extend([{"role": "user", "content": self.pending},
                                          {"role": "assistant", "content": value}])
                     self.pending = None
@@ -325,6 +327,7 @@ class Assistant(QWidget):
             cursor.movePosition(QTextCursor.End)
             cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
             cursor.insertText("[Incomplete turn • excluded from conversation history]", QTextCharFormat())
+            self.evidence.finish()
             self.prompt.setPlainText(self.pending)
             self.pending = None
         self.error.setText(message)

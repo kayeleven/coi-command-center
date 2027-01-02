@@ -43,10 +43,15 @@ class ServiceUse:
                 f"{self.idle_months} completed months. {detail.capitalize()}.")
 
 
+def recent_completed(series, count=3):
+    """Right-align completed months and exclude the unfinished final sample."""
+    return ((None,) * count + tuple((series or [])[-count - 1:-1]))[-count:]
+
+
 def service_use(series):
     """Count observed inactivity before taking a separate pre-gap baseline."""
     closed = (series or [])[:-1]
-    recent = ((None,) * 3 + tuple(closed))[-3:]
+    recent = recent_completed(series)
     start = len(closed)
     while start and closed[start - 1] == 0:
         start -= 1

@@ -6,7 +6,16 @@ COI Command Center is a Windows companion for Captain of Industry. See [Design d
 
 Open **Assistant** in the Windows dashboard before or after loading a capture. Set up the [local model and server](docs/inference-trial.md) first. The first message loads the model. Press Enter to send or Shift+Enter for a new line. Replies render as Markdown while streaming. Formatting may change as a table or code block fills in. Chat requests direct answers with thinking disabled in the Gemma template. The standalone trial keeps its separate reasoning budget. User messages remain literal. Single line breaks in prose stay visible. Hover over a link to inspect its address. Links do not open automatically. The viewer disables raw HTML and external resource loading.
 
-**The assistant sees only this conversation.** It has no access to game telemetry, screenshots or tools yet. Switching saves leaves the same conversation open. Use **New chat** to clear it. Closing Command Center ends the session.
+### Investigate a capture
+
+1. Choose **Capture live** or **Open snapshot**, then **Assistant → View evidence**. Inspect the brief without starting a model. Without a capture, chat uses only the conversation.
+2. Send a question to pin the displayed brief. Its B number identifies the evidence beside your message. The brief includes the source, game date and tick (capture start for live reads), up to six Island priorities, inventory and three completed months of electronics, mechanical parts and copper flows, maintenance use, up to four research inputs with recent positive use, and Changes counts and up to three inspection examples when comparable. A reserve entered on Maintenance is a player observation.
+3. Automatic refresh, opening another save and editing the reserve leave the pinned brief intact. **Use latest** selects the displayed dashboard evidence for your next question. It makes no game request. Use **View evidence** to revisit earlier briefs used in the conversation. Each brief appears once in the message history, which is resent with each request.
+4. **New chat** clears the conversation and its pins. The dashboard capture remains available. Start a new chat when switching saves to avoid mixing discussions. Closing Command Center ends the session.
+
+The model receives selected evidence, never the raw archive or a live feed. It cannot query additional products or view screenshots yet. Check numerical claims against the brief. Island stock alone cannot establish delivery.
+
+### Model controls
 
 - **Unload model** releases the local server and keeps completed turns for the next request. The default idle timeout is 15 minutes. Choose 5, 15, 30 or 60 minutes, or **Manual only** for this session.
 - **Stop and unload** cancels a pending turn. Interrupted or truncated answers stay marked incomplete and are excluded from later prompts. Edit or resend the restored message.
